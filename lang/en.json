@@ -47,6 +47,8 @@
         "cooldown": "Cooling down..."
     },
     "messages": {
+        "urlDataLoaded": "Contact data loaded from link.",
+        "ntag216Needed": "This amount of data requires an NTAG216.",
         "scanToReadInfo": "To read, just hold the tag to the device. No button click needed.",
         "writeAttempt": "Write attempt {attempt} of {total}. Keep tag on device...",
         "writeSuccess": "Business card successfully written to NFC tag!",
@@ -68,6 +70,10 @@
         "iosEditNotice": "💡 Note: To edit data on the NFC tag, you need an Android device."
     },
     "errors": {
+        "invalidUrlData": "The contact data in the link is invalid.",
+        "noVcardFound": "No contact data found on the tag.",
+        "noDataToSave": "No data available.",
+        "urlTooLong": "Data too large ({size} bytes, maximum {max}). Please shorten it.",
         "NotAllowedError": "Permission for NFC was denied.",
         "NotSupportedError": "Web NFC is not supported on this device. Note: Writing NFC tags is possible on Android using the Chrome browser.",
         "NotFoundError": "No NFC tag was found.",

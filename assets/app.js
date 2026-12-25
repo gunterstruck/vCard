@@ -15,9 +15,10 @@ document.addEventListener('DOMContentLoaded', () => {
         NFC_WRITE_TIMEOUT: 5000,              // ms - Maximum time to wait for NFC write operation
 
         // NFC Chip Capacities (in bytes)
-        MAX_PAYLOAD_SIZE: 880,                // bytes - Maximum vCard payload size (legacy, for reference)
-        NTAG215_CAPACITY: 504,                // bytes - NTAG215 NFC chip usable capacity
-        NTAG216_CAPACITY: 888,                // bytes - NTAG216 NFC chip usable capacity
+        // Maximum NDEF message size, slightly below the raw user memory (504 / 888 bytes)
+        NTAG215_MAX_URL: 492,                 // bytes - Longest contact URL that fits on an NTAG215
+        NTAG216_MAX_URL: 868,                 // bytes - Longest contact URL that fits on an NTAG216
+        MAX_VCF_SIZE: 888,                    // bytes - Maximum size of a saved vCard file
 
         // Retry Configuration
         MAX_WRITE_RETRIES: 3,                 // number - Maximum number of write attempts before giving up
@@ -351,6 +352,9 @@ document.addEventListener('DOMContentLoaded', () => {
         // Check if contact data was passed via URL parameter (Link-Tree workflow)
         checkUrlParametersAndDisplay();
 
+        // A second chip may only change the "#d=" part, which does not reload the page
+        window.addEventListener('hashchange', checkUrlParametersAndDisplay);
+
         // Only setup initial state if no URL data was loaded
         if (!appState.scannedDataObject) {
             setupReadTabInitialState();
@@ -582,7 +586,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         const data = {};
-        const lines = vcfString.split(/\r?\n/);
+        // Unfold continuation lines, then drop group prefixes ("item1.EMAIL" -> "EMAIL", used by iPhone exports)
+        const lines = vcfString
+            .replace(/\r?\n[ \t]/g, '')
+            .split(/\r?\n/)
+            .map(line => line.replace(/^[A-Za-z0-9-]+\.(?=[A-Za-z-]+[;:])/, ''));
 
         // Helper to unescape vCard values
         const unescapeVCardValue = (value) => {
@@ -654,7 +662,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // URL - Website
             else if (line.startsWith('URL:') || line.startsWith('URL;')) {
-                const url = sanitizeValue(line.substring(line.indexOf(':') + 1));
+                const url = sanitizeValue(line.substring(line.indexOf(':') + 1).replace(/\\:/g, ':'));
                 // Basic URL validation
                 try {
                     new URL(url);
@@ -715,7 +723,7 @@ document.addEventListener('DOMContentLoaded', () => {
      * Uses short keys to minimize URL length for NFC chip capacity
      * Sanitizes all input data to prevent injection attacks
      * @param {Object} data - Contact data object
-     * @returns {string} Base64-encoded JSON string
+     * @returns {string} URL-safe Base64-encoded JSON string (no "+", "/" or "=")
      * @throws {Error} If data is invalid or encoding fails
      */
     function encodeContactDataToUrl(data) {
@@ -758,7 +766,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // Convert to JSON and encode to Base64
             const json = JSON.stringify(compactData);
             const base64 = btoa(unescape(encodeURIComponent(json))); // UTF-8 safe encoding
-            return base64;
+            return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
         } catch (error) {
             console.error('Failed to encode contact data:', error);
             throw new Error('Failed to encode contact data: ' + error.message);
@@ -768,14 +776,19 @@ document.addEventListener('DOMContentLoaded', () => {
     /**
      * Decodes contact data from URL parameter
      * Converts short keys back to full field names
+     * Accepts URL-safe Base64 (new chips) and standard Base64 (chips written before the switch)
      * @param {string} encodedData - Base64-encoded data string
      * @returns {Object} Contact data object with full field names
      */
     function decodeContactDataFromUrl(encodedData) {
         try {
-            // Decode Base64 to JSON
-            const json = decodeURIComponent(escape(atob(encodedData))); // UTF-8 safe decoding
+            // Old chips contain a raw "+", which URLSearchParams turns into a space
+            const base64 = encodedData.replace(/[ -]/g, '+').replace(/_/g, '/');
+            const json = decodeURIComponent(escape(atob(base64))); // UTF-8 safe decoding
             const compactData = JSON.parse(json);
+            if (!compactData || typeof compactData !== 'object') {
+                throw new Error('Contact data is not an object');
+            }
 
             // Map short keys back to full field names
             const fullKeys = {
@@ -795,8 +808,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const data = {};
             for (const [shortKey, value] of Object.entries(compactData)) {
-                const fullKey = fullKeys[shortKey] || shortKey;
-                data[fullKey] = value;
+                const fullKey = fullKeys[shortKey];
+                if (fullKey) data[fullKey] = sanitizeValue(value);
+            }
+            if (Object.keys(data).length === 0) {
+                throw new Error('No contact fields found');
             }
 
             return data;
@@ -808,28 +824,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /**
      * Generates complete URL with contact data for NFC chip
-     * Validates the resulting URL to ensure it's within NFC chip capacity limits
+     * The data sits behind "#", so the browser never sends it to the web server.
+     * Size limits are checked by the callers.
      * @param {Object} data - Contact data object
-     * @returns {string} Complete URL with encoded data parameter
-     * @throws {Error} If URL generation fails or exceeds size limits
+     * @returns {string} Complete URL with encoded data in the fragment
+     * @throws {Error} If URL generation fails
      */
     function generateContactUrl(data) {
         try {
             const encodedData = encodeContactDataToUrl(data);
             const baseUrl = window.location.origin + window.location.pathname;
-            const fullUrl = `${baseUrl}?d=${encodedData}`;
+            const fullUrl = `${baseUrl}#d=${encodedData}`;
 
             // Validate URL format
             const urlObj = new URL(fullUrl);
             if (urlObj.protocol !== 'http:' && urlObj.protocol !== 'https:') {
                 throw new Error('Invalid URL protocol: must be http or https');
-            }
-
-            // Check URL length for NFC compatibility
-            const urlByteSize = new TextEncoder().encode(fullUrl).length;
-
-            if (urlByteSize > CONFIG.NTAG216_CAPACITY) {
-                throw new Error(`URL too long (${urlByteSize} bytes). Maximum: ${CONFIG.NTAG216_CAPACITY} bytes. Please reduce contact data.`);
             }
 
             return fullUrl;
@@ -840,13 +850,27 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     /**
+     * Extracts the encoded contact data from a contact URL
+     * @param {string} urlString - URL from the address bar or from an NFC chip
+     * @returns {string|null} Encoded data from "#d=" (new chips) or "?d=" (old chips)
+     */
+    function getEncodedContactData(urlString) {
+        let url;
+        try {
+            url = new URL(urlString);
+        } catch {
+            return null;
+        }
+        return new URLSearchParams(url.hash.slice(1)).get('d') || url.searchParams.get('d');
+    }
+
+    /**
      * Checks URL parameters for contact data and displays it
      * Called on app initialization to handle "Link-Tree" workflow
      * where contact data is passed via URL when NFC chip is scanned
      */
     function checkUrlParametersAndDisplay() {
-        const urlParams = new URLSearchParams(window.location.search);
-        const encodedData = urlParams.get('d');
+        const encodedData = getEncodedContactData(window.location.href);
 
         if (!encodedData) {
             // No URL data parameter, normal app mode
@@ -968,6 +992,30 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- NFC Logic ---
     /**
+     * Reads contact data from a single NDEF record
+     * Supports contact URLs written by this app and plain vCard records
+     * @param {NDEFRecord} record
+     * @returns {{data: Object, raw: string}|null} null if the record holds no contact data
+     */
+    function readContactRecord(record) {
+        const text = () => new TextDecoder().decode(record.data);
+
+        if (record.recordType === 'url' || record.recordType === 'absolute-url') {
+            const encodedData = getEncodedContactData(text());
+            if (!encodedData) return null;
+            const data = decodeContactDataFromUrl(encodedData);
+            return { data, raw: createVCardString(data) };
+        }
+
+        if (record.mediaType === 'text/vcard' || record.mediaType === 'text/x-vcard') {
+            const raw = text();
+            return { data: parseVCard(raw), raw };
+        }
+
+        return null;
+    }
+
+    /**
      * Starts NFC scanning for reading vCard data from tags
      * Sets up event listeners for reading and error handling
      * @returns {Promise<void>}
@@ -989,15 +1037,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     const message = event.message;
                     let vcardData = null;
 
-                    // Iterate through all records to find vCard
+                    // Iterate through all records to find contact data
                     for (const record of message.records) {
-                        if (record.mediaType === "text/vcard") {
-                            // Decode vCard data
-                            const decoder = new TextDecoder();
-                            const vcardString = decoder.decode(record.data);
-
-                            // Parse vCard
-                            vcardData = parseVCard(vcardString);
+                        const contact = readContactRecord(record);
+                        if (contact) {
+                            vcardData = contact.data;
 
                             // Store in app state
                             appState.scannedDataObject = vcardData;
@@ -1007,7 +1051,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
                             // Show raw data
                             if (rawDataOutput) {
-                                rawDataOutput.value = vcardString;
+                                rawDataOutput.value = contact.raw;
                             }
 
                             // Show action buttons
@@ -1200,6 +1244,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const formData = getFormData();
 
+        // Empty form: nothing to encode yet
+        if (Object.keys(formData).length === 0) {
+            payloadOutput.value = '';
+            payloadSize.textContent = '';
+            payloadSize.title = '';
+            payloadSize.classList.remove('limit-exceeded');
+            nfcStatusBadge.disabled = false;
+            return;
+        }
+
         // Generate URL for NFC chip (Link-Tree workflow)
         const contactUrl = generateContactUrl(formData);
 
@@ -1212,18 +1266,19 @@ document.addEventListener('DOMContentLoaded', () => {
         const vcardByteCount = new TextEncoder().encode(vcardString).length;
 
         // Display size info with chip recommendations
-        payloadSize.textContent = `URL: ${urlByteCount} Bytes | vCard: ${vcardByteCount} Bytes | Empfohlen: NTAG215 (${CONFIG.NTAG215_CAPACITY}B) oder NTAG216 (${CONFIG.NTAG216_CAPACITY}B)`;
+        payloadSize.textContent = `URL: ${urlByteCount} Bytes | vCard: ${vcardByteCount} Bytes | Empfohlen: NTAG215 (${CONFIG.NTAG215_MAX_URL}B) oder NTAG216 (${CONFIG.NTAG216_MAX_URL}B)`;
 
-        // Warn if URL exceeds NTAG215 capacity
-        const isOverLimit = urlByteCount > CONFIG.NTAG215_CAPACITY;
-        payloadSize.classList.toggle('limit-exceeded', isOverLimit);
+        // Block only what no supported chip can hold, hint when an NTAG216 is needed
+        const needsNtag216 = urlByteCount > CONFIG.NTAG215_MAX_URL;
+        const isOverLimit = urlByteCount > CONFIG.NTAG216_MAX_URL;
+        payloadSize.classList.toggle('limit-exceeded', needsNtag216);
         nfcStatusBadge.disabled = isOverLimit;
 
-        if (isOverLimit) {
-            payloadSize.title = `Warnung: URL ist zu lang für NTAG215. Bitte NTAG216 verwenden oder Daten kürzen.`;
-        } else {
-            payloadSize.title = '';
-        }
+        const hint = isOverLimit
+            ? t('errors.urlTooLong', { replace: { size: urlByteCount, max: CONFIG.NTAG216_MAX_URL } })
+            : needsNtag216 ? t('messages.ntag216Needed') : '';
+        payloadSize.title = hint;
+        if (hint) payloadSize.textContent += ` | ${hint}`;
     }
 
     /**
@@ -1260,11 +1315,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         // Check URL payload size (for Link-Tree workflow)
-        const contactUrl = generateContactUrl(formData);
-        const urlByteSize = new TextEncoder().encode(contactUrl).length;
-
-        if (urlByteSize > CONFIG.NTAG215_CAPACITY) {
-            errors.push(`URL zu lang (${urlByteSize} Bytes). Max. ${CONFIG.NTAG215_CAPACITY} Bytes für NTAG215. Bitte Daten kürzen oder NTAG216 verwenden.`);
+        if (Object.keys(formData).length > 0) {
+            const urlByteSize = new TextEncoder().encode(generateContactUrl(formData)).length;
+            if (urlByteSize > CONFIG.NTAG216_MAX_URL) {
+                errors.push(t('errors.urlTooLong', { replace: { size: urlByteSize, max: CONFIG.NTAG216_MAX_URL } }));
+            }
         }
 
         return errors;
@@ -1374,6 +1429,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 autoExpandToFitScreen(writeFormContainer);
             }
         } else if (tabId === 'read-tab') {
+            // The write tab disables the badge when the data is too large; reading must stay possible
+            if (nfcStatusBadge && 'NDEFReader' in window) nfcStatusBadge.disabled = false;
             if (readResultContainer) {
                 if (appState.scannedDataObject) {
                     readResultContainer.classList.remove('expanded');
@@ -1721,10 +1778,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const vcardByteSize = new TextEncoder().encode(vcardString).length;
 
         // Enforce payload size limits
-        if (vcardByteSize > CONFIG.NTAG216_CAPACITY) {
-            const errorMsg = `vCard zu groß (${vcardByteSize} Bytes). Maximum: ${CONFIG.NTAG216_CAPACITY} Bytes. Bitte Daten kürzen.`;
+        if (vcardByteSize > CONFIG.MAX_VCF_SIZE) {
+            const errorMsg = `vCard zu groß (${vcardByteSize} Bytes). Maximum: ${CONFIG.MAX_VCF_SIZE} Bytes. Bitte Daten kürzen.`;
             showMessage(errorMsg, 'err', 6000);
-            addLogEntry(`Download blockiert: ${vcardByteSize} Bytes > ${CONFIG.NTAG216_CAPACITY} Bytes`, 'err');
+            addLogEntry(`Download blockiert: ${vcardByteSize} Bytes > ${CONFIG.MAX_VCF_SIZE} Bytes`, 'err');
             return;
         }
 

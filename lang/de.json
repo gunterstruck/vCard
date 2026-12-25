@@ -47,6 +47,8 @@
         "cooldown": "Kurze Pause..."
     },
     "messages": {
+        "urlDataLoaded": "Kontaktdaten aus Link geladen.",
+        "ntag216Needed": "Für diese Datenmenge wird ein NTAG216 benötigt.",
         "scanToReadInfo": "Zum Lesen einfach den Tag an das Gerät halten. Kein Button-Klick nötig.",
         "writeAttempt": "Schreibversuch {attempt} von {total}. Tag am Gerät halten...",
         "writeSuccess": "Visitenkarte erfolgreich auf NFC-Tag geschrieben!",
@@ -68,6 +70,10 @@
         "iosEditNotice": "💡 Hinweis: Zum Bearbeiten der Daten auf dem NFC-Tag benötigen Sie ein Android-Gerät."
     },
     "errors": {
+        "invalidUrlData": "Die Kontaktdaten im Link sind ungültig.",
+        "noVcardFound": "Keine Kontaktdaten auf dem Tag gefunden.",
+        "noDataToSave": "Keine Daten vorhanden.",
+        "urlTooLong": "Daten zu groß ({size} Bytes, maximal {max}). Bitte kürzen.",
         "NotAllowedError": "Die Berechtigung für NFC wurde verweigert.",
         "NotSupportedError": "Web NFC wird auf diesem Gerät nicht unterstützt. Hinweis: Das Schreiben von NFC-Tags ist unter Android mit dem Chrome Browser möglich.",
         "NotFoundError": "Kein NFC-Tag gefunden.",
