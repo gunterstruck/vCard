@@ -10,7 +10,7 @@
 const REPO_PATH = '/vCard/';
 
 // Cache version - increment to force cache update
-const CORE_CACHE_NAME = 'vcard-core-v39';
+const CORE_CACHE_NAME = 'vcard-core-v40';
 
 // Core Assets for offline availability
 const CORE_ASSETS = [

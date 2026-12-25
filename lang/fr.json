@@ -47,6 +47,8 @@
         "cooldown": "Pause..."
     },
     "messages": {
+        "urlDataLoaded": "Coordonnées chargées depuis le lien.",
+        "ntag216Needed": "Cette quantité de données nécessite un NTAG216.",
         "scanToReadInfo": "Pour lire, approchez simplement le tag de l'appareil. Pas besoin de cliquer.",
         "writeAttempt": "Tentative d'écriture {attempt} sur {total}. Maintenez le tag...",
         "writeSuccess": "Carte de visite écrite avec succès sur le tag NFC!",
@@ -68,6 +70,10 @@
         "iosEditNotice": "💡 Remarque: Pour modifier les données sur le tag NFC, vous avez besoin d'un appareil Android."
     },
     "errors": {
+        "invalidUrlData": "Les coordonnées contenues dans le lien sont invalides.",
+        "noVcardFound": "Aucune coordonnée trouvée sur le tag.",
+        "noDataToSave": "Aucune donnée disponible.",
+        "urlTooLong": "Données trop volumineuses ({size} octets, maximum {max}). Veuillez les raccourcir.",
         "NotAllowedError": "La permission NFC a été refusée.",
         "NotSupportedError": "Le NFC Web n'est pas supporté sur cet appareil. Remarque: L'écriture de tags NFC est possible sous Android avec le navigateur Chrome.",
         "NotFoundError": "Aucun tag NFC trouvé.",
