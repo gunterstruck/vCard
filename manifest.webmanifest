@@ -1,14 +1,20 @@
 {
-  "name": "vCard",
-  "short_name": "vCard",
-  "description": "NFC vCard Writer - Kontakte per NFC lesen und schreiben",
+  "name": "KontaktFuchs",
+  "short_name": "KontaktFuchs",
+  "description": "Digitale Visitenkarte per NFC & Offline-QR – lokal auf deinem Gerät, ohne Server und ohne App-Zwang.",
   "start_url": "/vCard/index.html",
   "scope": "/vCard/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#d54b2a",
+  "background_color": "#fffdf7",
+  "theme_color": "#0d9488",
   "orientation": "portrait-primary",
   "icons": [
+    {
+      "src": "/vCard/assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
     {
       "src": "/vCard/assets/icon-192.png",
       "sizes": "192x192",
@@ -22,5 +28,4 @@
       "purpose": "any maskable"
     }
   ]
-
 }

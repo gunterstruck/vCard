@@ -1,0 +1,35 @@
+<!--
+  KontaktFuchs – Familienzeichen.
+
+  Der Fuchs, die Farben und die Geometrie sind exakt dieselben wie bei
+  SeniorFuchs, BegleitFuchs, FamilienFuchs, TourFuchs, SoundFuchs und EinkaufsFuchs.
+  Über dem Kopf steht das Zeichen der digitalen Visitenkarte mit zwei NFC-Wellen.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="KontaktFuchs">
+  <title>KontaktFuchs</title>
+  <rect width="100" height="100" rx="22" fill="#0d9488"/>
+  <!-- Ohren -->
+  <path d="M26 22 L40 40 L24 46 Z" fill="#f97316"/>
+  <path d="M74 22 L60 40 L76 46 Z" fill="#f97316"/>
+  <path d="M29 26 L38 38 L28 42 Z" fill="#7c2d12"/>
+  <path d="M71 26 L62 38 L72 42 Z" fill="#7c2d12"/>
+  <!-- Kopf -->
+  <path d="M50 32 C64 32 76 42 76 54 C76 66 64 80 50 80 C36 80 24 66 24 54 C24 42 36 32 50 32 Z" fill="#f97316"/>
+  <!-- Wangen -->
+  <path d="M30 52 C30 62 38 74 50 78 C42 78 28 68 27 56 Z" fill="#ffedd5"/>
+  <path d="M70 52 C70 62 62 74 50 78 C58 78 72 68 73 56 Z" fill="#ffedd5"/>
+  <!-- Schnauze -->
+  <path d="M50 58 C55 58 59 62 59 66 C59 72 54 77 50 77 C46 77 41 72 41 66 C41 62 45 58 50 58 Z" fill="#ffedd5"/>
+  <circle cx="50" cy="66" r="4.2" fill="#431407"/>
+  <!-- Augen -->
+  <circle cx="39" cy="52" r="3.4" fill="#431407"/>
+  <circle cx="61" cy="52" r="3.4" fill="#431407"/>
+  <!-- Visitenkarte mit NFC-Wellen über dem Kopf -->
+  <rect x="34" y="8" width="23" height="15.5" rx="3" fill="none" stroke="#ffffff" stroke-width="2.2"/>
+  <circle cx="40.5" cy="14" r="2" fill="#ffffff"/>
+  <path d="M37.5 19.6 C37.5 17.6 43.5 17.6 43.5 19.6" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round"/>
+  <line x1="46.5" y1="13.5" x2="53.5" y2="13.5" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round"/>
+  <line x1="46.5" y1="17.8" x2="51.8" y2="17.8" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M61 11.5 A6.2 6.2 0 0 1 61 20" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+  <path d="M64.6 8.8 A10 10 0 0 1 64.6 22.8" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+</svg>

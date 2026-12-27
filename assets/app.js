@@ -1,2081 +1,1217 @@
-document.addEventListener('DOMContentLoaded', () => {
-    // --- Configuration and Constants ---
-    const SCOPE = '/vCard/';
+/**
+ * KontaktFuchs – Digitale Visitenkarte per NFC & Offline-QR
+ * 100 % lokal · CSP-rein (keine Inline-Styles, keine Inline-Skripte)
+ */
+import { qrErzeugen, qrAlsSvg } from './qrcode.js';
 
-    /**
-     * Application configuration constants
-     * All timing values are in milliseconds unless otherwise specified
-     * All size values are in bytes unless otherwise specified
-     */
-    const CONFIG = {
-        // NFC Operation Timeouts
-        COOLDOWN_DURATION: 2000,              // ms - Cooldown period between NFC operations to prevent rapid re-triggering
-        WRITE_SUCCESS_GRACE_PERIOD: 2500,     // ms - Grace period after successful write before allowing new operations
-        WRITE_RETRY_DELAY: 200,               // ms - Delay between write retry attempts
-        NFC_WRITE_TIMEOUT: 5000,              // ms - Maximum time to wait for NFC write operation
+const STORAGE_KEYS = {
+    CARD: 'kontaktfuchs-eigene-karte',
+    THEME: 'kontaktfuchs-theme',
+    FORMAT: 'kontaktfuchs-nfc-format',
+    TILT_SEEN: 'kontaktfuchs-tilt-seen',
+    WEG_SEEN: 'kontaktfuchs-weg-seen',
+};
 
-        // NFC Chip Capacities (in bytes)
-        // Maximum NDEF message size, slightly below the raw user memory (504 / 888 bytes)
-        NTAG215_MAX_URL: 492,                 // bytes - Longest contact URL that fits on an NTAG215
-        NTAG216_MAX_URL: 868,                 // bytes - Longest contact URL that fits on an NTAG216
-        MAX_VCF_SIZE: 888,                    // bytes - Maximum size of a saved vCard file
+const CONFIG = {
+    COOLDOWN_DURATION: 1600,
+    NFC_WRITE_TIMEOUT: 6000,
+    MAX_WRITE_RETRIES: 3,
+    WRITE_RETRY_DELAY: 220,
+    NTAG215_MAX: 492,
+    NTAG216_MAX: 868,
+    MAX_VCF_DOWNLOAD: 4096,
+    MAX_FIELD_LENGTH: 300,
+    MAX_LOG_ENTRIES: 15,
+};
 
-        // Retry Configuration
-        MAX_WRITE_RETRIES: 3,                 // number - Maximum number of write attempts before giving up
+const SHORT_KEYS = {
+    fn: 'n', ln: 'l', org: 'o', title: 't', tel: 'p', telWork: 'w',
+    email: 'e', url: 'u', street: 's', city: 'c', zip: 'z', country: 'k',
+};
+const FULL_KEYS = Object.fromEntries(Object.entries(SHORT_KEYS).map(([k, v]) => [v, k]));
 
-        // UI/UX Timings
-        DEBOUNCE_DELAY: 300,                  // ms - Input debounce delay for form fields
-        URL_REVOKE_DELAY: 100,                // ms - Delay before revoking blob URLs after download
+const WEG_COORDS = [
+    { x: 24, y: 6 },
+    { x: 108, y: 66 },
+    { x: 158, y: 146 },
+    { x: 222, y: 206 },
+    { x: 288, y: 180 },
+];
 
-        // Data Limits
-        MAX_LOG_ENTRIES: 15,                  // number - Maximum number of log entries to keep in memory
-        MAX_FIELD_LENGTH: 500,                // chars - Maximum length for individual contact fields
+const state = {
+    translations: {},
+    receivedData: null,
+    activeTab: 'my-card-tab',
+    wegStep: 0,
+    isNfcBusy: false,
+    abortController: null,
+    nfcTimeoutId: null,
+    deferredPrompt: null,
+    eventLog: [],
+    toastTimer: null,
+};
 
-        // Layout
-        SAFETY_BUFFER_PX: 10,                 // px - Safety buffer for UI calculations
-    };
+// ---------- Helpers ----------
+const $ = (id) => document.getElementById(id);
 
-    // --- Application State ---
-    const appState = {
-        translations: {},
-        isNfcActionActive: false,
-        isCooldownActive: false,
-        abortController: null,
-        scannedDataObject: null,
-        eventLog: [],
-        nfcTimeoutId: null,
-        gracePeriodTimeoutId: null,
-        deferredPrompt: null,
-        blobUrls: new Set(), // Track all created blob URLs for cleanup
-    };
+function isIOS() {
+    return /iPad|iPhone|iPod/.test(navigator.platform)
+        || (navigator.userAgent.includes('Mac') && 'ontouchend' in document)
+        || /iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
 
-    /**
-     * Blob URL Manager - Prevents memory leaks by tracking and cleaning up blob URLs
-     */
-    const BlobUrlManager = {
-        /**
-         * Creates a blob URL and tracks it for later cleanup
-         * @param {Blob} blob - The blob to create a URL for
-         * @returns {string} The blob URL
-         */
-        create(blob) {
-            const url = URL.createObjectURL(blob);
-            appState.blobUrls.add(url);
-            return url;
-        },
+function sanitizeValue(value) {
+    if (!value) return '';
+    return String(value)
+        .replace(/[\x00-\x08\x0B-\x0C\x0E-\x1F\x7F]/g, '')
+        .trim()
+        .slice(0, CONFIG.MAX_FIELD_LENGTH);
+}
 
-        /**
-         * Revokes a specific blob URL and removes it from tracking
-         * @param {string} url - The blob URL to revoke
-         */
-        revoke(url) {
-            if (url && url.startsWith('blob:')) {
-                URL.revokeObjectURL(url);
-                appState.blobUrls.delete(url);
-            }
-        },
+function safeStorageGet(key) {
+    try { return localStorage.getItem(key); } catch { return null; }
+}
+function safeStorageSet(key, value) {
+    try { localStorage.setItem(key, value); } catch { /* ignore quota / private mode */ }
+}
+function safeStorageRemove(key) {
+    try { localStorage.removeItem(key); } catch { /* ignore */ }
+}
 
-        /**
-         * Revokes all tracked blob URLs (useful for cleanup on page unload)
-         */
-        revokeAll() {
-            appState.blobUrls.forEach(url => {
-                URL.revokeObjectURL(url);
-            });
-            appState.blobUrls.clear();
-            console.log('[BlobUrlManager] All blob URLs revoked');
-        }
-    };
+function byteLength(text) {
+    return new TextEncoder().encode(text).length;
+}
 
-    // Cleanup blob URLs on page unload
-    window.addEventListener('beforeunload', () => {
-        BlobUrlManager.revokeAll();
+function t(key, fallback = '') {
+    const val = key.split('.').reduce((obj, part) => obj?.[part], state.translations);
+    return typeof val === 'string' && val ? val : (fallback || key);
+}
+
+function addLog(message, type = 'info') {
+    const time = new Date().toLocaleTimeString(document.documentElement.lang || 'de', {
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
     });
-
-    // --- Design Templates ---
-    const designs = {
-        'vcard_standard': { appName: "vCard NFC Writer", short_name: "vCard", theme: "dark", lockTheme: false, icons: { icon192: "/vCard/assets/THiXX_Icon_Grau6C6B66_Transparent_192x192.png", icon512: "/vCard/assets/THiXX_Icon_Grau6C6B66_Transparent_512x512.png" }, brandColors: { primary: "#f04e37", secondary: "#6c6b66" } },
-        'peterpohl': { appName: "vCard NFC Writer", short_name: "vCard", theme: "customer-brand", lockTheme: false, icons: { icon192: "/vCard/assets/PP-192x192.png", icon512: "/vCard/assets/PP-512x512.png" }, brandColors: { primary: "#00457D", secondary: "#FFEC00" } },
-        'sigx': { appName: "vCard NFC Writer", short_name: "vCard", theme: "customer-brand", lockTheme: false, icons: { icon192: "/vCard/assets/THiXX_Icon_Grau6C6B66_Transparent_192x192.png", icon512: "/vCard/assets/THiXX_Icon_Grau6C6B66_Transparent_512x512.png" }, brandColors: { primary: "#5865F2", secondary: "#3d3d3d" } },
-        'vcard': { appName: "vCard NFC Writer", short_name: "vCard", theme: "customer-brand", lockTheme: false, icons: { icon192: "/vCard/assets/icon-192.png", icon512: "/vCard/assets/icon-512.png" }, brandColors: { primary: "#d54b2a", secondary: "#6C6B66" } }
-    };
-
-    // --- DOM Element References ---
-    const headerElement = document.querySelector('header');
-    const tabsContainer = document.querySelector('.tabs');
-    const tabContents = document.querySelectorAll('.tab-content');
-    const nfcStatusBadge = document.getElementById('nfc-status-badge');
-    const copyToFormBtn = document.getElementById('copy-to-form-btn');
-    const saveVcfBtn = document.getElementById('save-vcf-btn');
-    const loadVcfInput = document.getElementById('load-vcf-input');
-    const loadVcfLabel = document.getElementById('load-vcf-label');
-    const importContactBtn = document.getElementById('import-contact-btn');
-    const saveScannedBtn = document.getElementById('save-scanned-btn');
-    const nfcFallback = document.getElementById('nfc-fallback');
-    const messageBanner = document.getElementById('message-banner');
-    const form = document.getElementById('nfc-write-form');
-    const payloadOutput = document.getElementById('payload-output');
-    const payloadSize = document.getElementById('payload-size');
-    const readResultContainer = document.getElementById('read-result');
-    const contactCard = document.getElementById('contact-card');
-    const rawDataOutput = document.getElementById('raw-data-output');
-    const readActions = document.getElementById('read-actions');
-    const themeSwitcher = document.querySelector('.theme-switcher');
-    const legalInfoContainer = document.getElementById('legal-info');
-    const eventLogOutput = document.getElementById('event-log-output');
-    const updateBanner = document.getElementById('update-banner');
-    const reloadButton = document.getElementById('reload-button');
-    const checkForUpdateBtn = document.getElementById('check-for-update-btn');
-    const clearCacheBtn = document.getElementById('clear-cache-btn');
-    const installBtn = document.getElementById('install-btn');
-    const iosEditNotice = document.getElementById('ios-edit-notice');
-
-    // --- Utility Functions ---
-    const debounce = (func, wait) => { let timeout; return function executedFunction(...args) { const later = () => { clearTimeout(timeout); func.apply(this, args); }; clearTimeout(timeout); timeout = setTimeout(later, wait); }; };
-
-    /**
-     * Enhanced iOS detection that works with modern iPads (M1/M2 chips)
-     * iPads with M1/M2 chips report as MacIntel but have touch support
-     */
-    const isIOS = () => {
-        return [
-            'iPad Simulator',
-            'iPhone Simulator',
-            'iPod Simulator',
-            'iPad',
-            'iPhone',
-            'iPod'
-        ].includes(navigator.platform)
-        // iPad on iOS 13+ detection (reports as MacIntel but has touch)
-        || (navigator.userAgent.includes("Mac") && "ontouchend" in document);
-    };
-
-    // --- Internationalization (i18n) ---
-    function t(key, options = {}) { let text = key.split('.').reduce((obj, i) => obj?.[i], appState.translations); if (!text) { console.warn(`Translation not found for key: ${key}`); return key; } if (options.replace) { for (const [placeholder, value] of Object.entries(options.replace)) { text = text.replace(`{${placeholder}}`, value); } } return text; }
-    async function loadTranslations() { const lang = navigator.language.split('-')[0]; const supportedLangs = ['de', 'en', 'es', 'fr']; const selectedLang = supportedLangs.includes(lang) ? lang : 'de'; const path = `/vCard/lang/${selectedLang}.json`; try { const response = await fetch(path); if (!response.ok) throw new Error(`Language file for ${selectedLang} not found at ${path}`); appState.translations = await response.json(); document.documentElement.lang = selectedLang; } catch (error) { console.error('Could not load translations, falling back to German.', error); try { const fallbackPath = `/vCard/lang/de.json`; const response = await fetch(fallbackPath); appState.translations = await response.json(); document.documentElement.lang = 'de'; } catch (fallbackError) { console.error('Could not load fallback German translations.', fallbackError); } } }
-    function applyTranslations() { document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); }); document.querySelectorAll('[data-i18n-title]').forEach(el => { el.title = t(el.dataset.i18nTitle); }); document.title = t('appTitle'); }
-
-    // --- Error Handling ---
-    class ErrorHandler {
-        static handle(error, context = 'General') {
-            const readableError = this.getReadableError(error);
-            console.error(`[${context}]`, error);
-            showMessage(readableError, 'err');
-            addLogEntry(`${context}: ${readableError}`, 'err');
-            return readableError;
-        }
-
-        static getReadableError(error) {
-            const errorMap = {
-                'NotAllowedError': 'errors.NotAllowedError',
-                'NotSupportedError': 'errors.NotSupportedError',
-                'NotFoundError': 'errors.NotFoundError',
-                'NotReadableError': 'errors.NotReadableError',
-                'NetworkError': 'errors.NetworkError',
-                'AbortError': 'errors.AbortError',
-                'TimeoutError': 'errors.WriteTimeoutError'
-            };
-
-            if (errorMap[error.name]) {
-                return t(errorMap[error.name]);
-            }
-            return error.message || t('errors.unknown');
-        }
-
-        static initGlobalHandlers() {
-            window.addEventListener('error', (event) => {
-                console.error('[Global Error]', event.error);
-                if (event.error) {
-                    ErrorHandler.handle(event.error, 'UncaughtError');
-                }
-                event.preventDefault();
-            });
-
-            window.addEventListener('unhandledrejection', (event) => {
-                console.error('[Unhandled Promise Rejection]', event.reason);
-                const error = event.reason instanceof Error ? event.reason : new Error(String(event.reason));
-                ErrorHandler.handle(error, 'UnhandledPromise');
-                event.preventDefault();
-            });
-        }
-    }
-
-    // --- Seasonal Greeting ---
-    /**
-     * Zeigt einen saisonalen Splash-Screen an (01.12. - 24.12.)
-     * Mit verzögertem "Weiter"-Button.
-     * @param {Object} data - Das dekodierte Kontakt-Objekt (für den Namen des Absenders)
-     */
-    function showSeasonalGreeting(data) {
-        const now = new Date();
-        const currentMonth = now.getMonth(); // 0-basiert (11 = Dezember)
-        const currentDay = now.getDate();
-
-        // Logik: Nur im Dezember (11) zwischen dem 1. und 24.
-        const isChristmasTime = (currentMonth === 11 && currentDay >= 1 && currentDay <= 24);
-
-        // const isChristmasTime = true; // Zum Testen einkommentieren
-
-        if (!isChristmasTime) return;
-
-        // Haupt-Container ausblenden
-        const mainContainer = document.querySelector('.container');
-        if (mainContainer) mainContainer.classList.add('hidden');
-
-        // HTML erstellen
-        const splash = document.createElement('div');
-        splash.id = 'seasonal-splash';
-
-        splash.innerHTML = `
-            <div class="seasonal-content">
-                <div class="seasonal-title">🎄 Liebe Weihnachtsgrüße 🎄</div>
-
-                <div class="seasonal-message">
-                    Wir wünschen eine schöne Weihnachtszeit<br>
-                    und einen guten Rutsch ins neue Jahr! ✨
-                    <br><br>
-                    <div style="margin-top: 1.5rem; font-style: italic;">
-                    
-                    </div>
-                </div>
-
-                <button id="splash-continue-btn" class="splash-btn">
-                    Weiter zu den Kontaktdaten ➔
-                </button>
-            </div>
-        `;
-
-        document.body.appendChild(splash);
-
-        // Animiertes Lametta / Schnee - direkt an body anhängen, damit sie im Vordergrund bleiben
-        const symbols = ['❄', '❅', '❆', '✨', '⭐'];
-        for (let i = 0; i < 60; i++) {
-            const flake = document.createElement('div');
-            flake.className = 'snowflake';
-            flake.textContent = symbols[Math.floor(Math.random() * symbols.length)];
-            flake.style.left = Math.random() * 100 + 'vw';
-            flake.style.animationDuration = (Math.random() * 3 + 2) + 's';
-            flake.style.opacity = Math.random();
-            flake.style.fontSize = (Math.random() * 20 + 10) + 'px';
-            document.body.appendChild(flake); // An body anhängen, nicht an splash
-        }
-
-        // Button verzögert einblenden
-        setTimeout(() => {
-            const btn = document.getElementById('splash-continue-btn');
-            if (btn) {
-                btn.classList.add('visible');
-            }
-        }, 4500);
-
-        // Schließen und wiederherstellen
-        const closeSplash = () => {
-            splash.classList.add('fade-out');
-            setTimeout(() => {
-                splash.remove();
-                if (mainContainer) {
-                    mainContainer.classList.remove('hidden');
-                    window.scrollTo(0, 0);
-                }
-            }, 800);
-        };
-
-        const btn = document.getElementById('splash-continue-btn');
-        if (btn) {
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                closeSplash();
-            });
-        }
-    }
-
-    // --- App Initialization ---
-    async function loadConfig() { try { const response = await fetch('/vCard/config.json'); if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`); return await response.json(); } catch (error) { console.warn('Config load failed, using default.', error); return { design: "default" }; } }
-
-    async function main() {
-        ErrorHandler.initGlobalHandlers();
-
-        if ('serviceWorker' in navigator) {
-            window.addEventListener('load', () => {
-                navigator.serviceWorker.register('/vCard/sw.js', { scope: '/vCard/' })
-                    .then(registration => {
-                        console.log('Service Worker registered:', registration.scope);
-                        registration.addEventListener('updatefound', () => {
-                            const newWorker = registration.installing;
-                            newWorker.addEventListener('statechange', () => {
-                                if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                                    updateBanner.classList.remove('hidden');
-                                }
-                            });
-                        });
-                    })
-                    .catch(err => ErrorHandler.handle(err, 'ServiceWorkerRegistration'));
-
-                navigator.serviceWorker.addEventListener('controllerchange', () => {
-                     window.location.reload();
-                });
-            });
-        }
-
-        // Handle PWA installation prompt
-        window.addEventListener('beforeinstallprompt', (e) => {
-            console.log('[App] beforeinstallprompt event fired');
-            // Prevent the mini-infobar from appearing on mobile
-            e.preventDefault();
-            // Store the event so it can be triggered later
-            appState.deferredPrompt = e;
-            // Show install button
-            if (installBtn) {
-                installBtn.classList.remove('hidden');
-            }
-        });
-
-        // Handle successful installation
-        window.addEventListener('appinstalled', () => {
-            console.log('[App] PWA was installed');
-            appState.deferredPrompt = null;
-            // Hide install button
-            if (installBtn) {
-                installBtn.classList.add('hidden');
-            }
-            showMessage(t('messages.installSuccess') || 'App erfolgreich installiert!', 'ok');
-        });
-
-        await loadTranslations();
-        applyTranslations();
-        const config = await loadConfig();
-        applyConfig(config);
-        setupEventListeners();
-        checkNfcSupport();
-        initCollapsibles();
-
-        // Check if contact data was passed via URL parameter (Link-Tree workflow)
-        checkUrlParametersAndDisplay();
-
-        // A second chip may only change the "#d=" part, which does not reload the page
-        window.addEventListener('hashchange', checkUrlParametersAndDisplay);
-
-        // Only setup initial state if no URL data was loaded
-        if (!appState.scannedDataObject) {
-            setupReadTabInitialState();
-        }
-        switchTab('read-tab');
-        if (readResultContainer) {
-            autoExpandToFitScreen(readResultContainer);
-            readResultContainer.classList.add('expanded');
-            readResultContainer.style.maxHeight = '';
-        }
-
-        // iOS Install Prompt
-        // Show install hint for iOS users who haven't installed the app yet
-        if (isIOS() && !window.navigator.standalone) {
-            // Wait a bit before showing the hint (not intrusive)
-            setTimeout(() => {
-                showMessage(
-                    "💡 Tipp: Tippen Sie auf 'Teilen' " +
-                    (navigator.userAgent.includes('Safari') ? '(unten)' : '') +
-                    " und 'Zum Home-Bildschirm', um die App zu installieren.",
-                    'info',
-                    8000
-                );
-            }, 3000);
-        }
-    }
-    main();
-
-    // --- Event Handler Definitions ---
-    const handleTabClick = (e) => { const tabLink = e.target.closest('.tab-link'); if (tabLink) switchTab(tabLink.dataset.tab); };
-    const handleThemeChange = (e) => { const themeBtn = e.target.closest('.theme-btn'); if (themeBtn) applyTheme(themeBtn.dataset.theme); };
-    const handleReloadClick = () => { navigator.serviceWorker.getRegistration().then(reg => { if (reg.waiting) { reg.waiting.postMessage({ type: 'SKIP_WAITING' }); } }); };
-    const debouncedUpdatePayload = debounce(updatePayloadOnChange, CONFIG.DEBOUNCE_DELAY);
-    const handleCheckForUpdate = () => {
-        if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.getRegistration().then(reg => {
-                if (reg) {
-                    reg.update().then(newReg => {
-                        if (newReg.installing) {
-                            showMessage(t('messages.updateChecking'), 'info');
-                        } else if (newReg.waiting) {
-                            updateBanner.classList.remove('hidden');
-                        } else {
-                            showMessage(t('messages.noUpdateFound'), 'ok');
-                        }
-                    });
-                }
-            });
-        }
-    };
-
-    const handleClearCache = async () => {
-        const confirmMessage = t('messages.cacheClearConfirm');
-        if (!confirm(confirmMessage)) {
-            return;
-        }
-
-        try {
-            showMessage(t('messages.cacheClearing'), 'info');
-
-            if ('caches' in window) {
-                const cacheNames = await caches.keys();
-                await Promise.all(cacheNames.map(cacheName => caches.delete(cacheName)));
-                console.log('[App] All caches cleared:', cacheNames);
-            }
-
-            if ('serviceWorker' in navigator) {
-                const registrations = await navigator.serviceWorker.getRegistrations();
-                await Promise.all(registrations.map(registration => registration.unregister()));
-                console.log('[App] Service workers unregistered');
-            }
-
-            showMessage(t('messages.cacheClearSuccess'), 'ok');
-
-            setTimeout(() => {
-                window.location.reload(true);
-            }, 1500);
-        } catch (error) {
-            console.error('[App] Error clearing cache:', error);
-            showMessage('Error clearing cache: ' + error.message, 'err');
-        }
-    };
-
-    function setupEventListeners() {
-        // --- 1. Basis-UI (Immer aktiv) ---
-        if (tabsContainer)  tabsContainer.addEventListener('click', handleTabClick);
-        if (themeSwitcher)  themeSwitcher.addEventListener('click', handleThemeChange);
-        if (nfcStatusBadge) nfcStatusBadge.addEventListener('click', handleNfcAction);
-        if (checkForUpdateBtn) checkForUpdateBtn.addEventListener('click', handleCheckForUpdate);
-        if (clearCacheBtn)  clearCacheBtn.addEventListener('click', handleClearCache);
-        if (installBtn)     installBtn.addEventListener('click', showInstallPrompt);
-
-        // --- 2. Kern-Funktionen (Jetzt auch für iOS freigeschaltet) ---
-        // Diese Aktionen führen rein lokale Logik oder Downloads aus, die iOS mittlerweile handhaben kann.
-
-        // "Ins Formular kopieren" (Rein DOM-basiert, sicher für iOS)
-        if (copyToFormBtn)  copyToFormBtn.addEventListener('click', populateFormFromScan);
-
-        // "Kontakt speichern" (Formular -> Datei)
-        if (saveVcfBtn)     saveVcfBtn.addEventListener('click', saveFormAsVcf);
-
-        // "Kontakt speichern" (Scan -> Datei)
-        if (saveScannedBtn) saveScannedBtn.addEventListener('click', saveScannedDataAsVcf);
-
-        // --- 3. Plattform-Spezifische Einschränkungen (Nur Nicht-iOS) ---
-        // Dateisystem-Zugriff (Upload) und Kontakt-Picker sind auf iOS WebKit oft problematisch oder nicht vorhanden.
-        if (!isIOS()) {
-            if (loadVcfInput) loadVcfInput.addEventListener('change', loadVcfIntoForm);
-            if (loadVcfLabel && loadVcfInput) {
-                loadVcfLabel.addEventListener('click', () => {
-                    loadVcfInput.click();
-                });
-            }
-            if (importContactBtn) importContactBtn.addEventListener('click', importFromContacts);
-        }
-
-        // --- 4. Formular-Logik (Immer aktiv) ---
-        if(form) {
-            form.addEventListener('input', debouncedUpdatePayload);
-            form.addEventListener('change', updatePayloadOnChange);
-        }
-        if(reloadButton) reloadButton.addEventListener('click', handleReloadClick);
-
-        // Feature Detection
-        checkContactPickerSupport();
-    }
-
-    // --- vCard Functions ---
-    /**
-     * Creates a vCard 3.0 formatted string from contact data
-     * Optimized for UTF-8 compatibility (iOS, Android, Outlook)
-     * @param {Object} data - Contact data object
-     * @param {string} [data.fn] - First name
-     * @param {string} [data.ln] - Last name
-     * @param {string} [data.org] - Organization
-     * @param {string} [data.title] - Job title
-     * @param {string} [data.tel] - Mobile phone number
-     * @param {string} [data.telWork] - Work phone number
-     * @param {string} [data.email] - Email address
-     * @param {string} [data.url] - Website URL
-     * @param {string} [data.street] - Street address
-     * @param {string} [data.city] - City
-     * @param {string} [data.zip] - ZIP/Postal code
-     * @param {string} [data.country] - Country
-     * @returns {string} vCard 3.0 formatted string
-     */
-    function createVCardString(data) {
-        const lines = ['BEGIN:VCARD', 'VERSION:3.0'];
-
-        // Helper function to escape special characters in vCard values
-        const escapeVCardValue = (value) => {
-            if (!value) return '';
-            return String(value)
-                .replace(/\\/g, '\\\\')  // Escape backslashes
-                .replace(/;/g, '\\;')     // Escape semicolons
-                .replace(/,/g, '\\,')     // Escape commas
-                .replace(/\n/g, '\\n');   // Escape newlines
-        };
-
-        // Full name (FN) - required field with UTF-8 charset
-        const fullName = [data.fn, data.ln].filter(Boolean).join(' ').trim();
-        if (fullName) {
-            lines.push(`FN;CHARSET=UTF-8:${escapeVCardValue(fullName)}`);
-            // N field format: Last;First;Middle;Prefix;Suffix
-            lines.push(`N;CHARSET=UTF-8:${escapeVCardValue(data.ln || '')};${escapeVCardValue(data.fn || '')};;;`);
-        }
-
-        // Organization with UTF-8 charset
-        if (data.org) {
-            lines.push(`ORG;CHARSET=UTF-8:${escapeVCardValue(data.org)}`);
-        }
-
-        // Title/Position with UTF-8 charset
-        if (data.title) {
-            lines.push(`TITLE;CHARSET=UTF-8:${escapeVCardValue(data.title)}`);
-        }
-
-        // Phone (Mobile) - no charset needed for numbers
-        if (data.tel) {
-            lines.push(`TEL;TYPE=CELL:${data.tel}`);
-        }
-
-        // Work Phone - no charset needed for numbers
-        if (data.telWork) {
-            lines.push(`TEL;TYPE=WORK,VOICE:${data.telWork}`);
-        }
-
-        // Email - no charset needed, email is ASCII-safe
-        if (data.email) {
-            lines.push(`EMAIL;TYPE=INTERNET:${data.email}`);
-        }
-
-        // Website - URLs are ASCII-safe
-        if (data.url) {
-            lines.push(`URL:${data.url}`);
-        }
-
-        // Address (Work) with UTF-8 charset - ADR format: ;;street;city;;zip;country
-        if (data.street || data.city || data.zip || data.country) {
-            const street = escapeVCardValue(data.street || '');
-            const city = escapeVCardValue(data.city || '');
-            const zip = escapeVCardValue(data.zip || '');
-            const country = escapeVCardValue(data.country || '');
-            lines.push(`ADR;TYPE=WORK;CHARSET=UTF-8:;;${street};${city};;${zip};${country}`);
-        }
-
-        lines.push('END:VCARD');
-        return lines.join('\r\n');
-    }
-
-    /**
-     * Parses a vCard string and extracts contact data
-     * Includes input sanitization to prevent malicious data
-     * @param {string} vcfString - vCard formatted string
-     * @returns {Object} Parsed contact data
-     * @throws {Error} If vCard format is invalid
-     */
-    function parseVCard(vcfString) {
-        if (!vcfString || typeof vcfString !== 'string') {
-            throw new Error('Invalid vCard: must be a non-empty string');
-        }
-
-        // Check for basic vCard structure
-        if (!vcfString.includes('BEGIN:VCARD')) {
-            throw new Error('Invalid vCard: missing BEGIN:VCARD');
-        }
-        if (!vcfString.includes('END:VCARD')) {
-            throw new Error('Invalid vCard: missing END:VCARD');
-        }
-
-        const data = {};
-        // Unfold continuation lines, then drop group prefixes ("item1.EMAIL" -> "EMAIL", used by iPhone exports)
-        const lines = vcfString
-            .replace(/\r?\n[ \t]/g, '')
-            .split(/\r?\n/)
-            .map(line => line.replace(/^[A-Za-z0-9-]+\.(?=[A-Za-z-]+[;:])/, ''));
-
-        // Helper to unescape vCard values
-        const unescapeVCardValue = (value) => {
-            if (!value) return '';
-            return String(value)
-                .replace(/\\n/g, '\n')
-                .replace(/\\,/g, ',')
-                .replace(/\\;/g, ';')
-                .replace(/\\\\/g, '\\');
-        };
-
-        for (const line of lines) {
-            // Skip empty lines and vCard structure lines
-            if (!line.trim() || line.startsWith('BEGIN:') || line.startsWith('END:') || line.startsWith('VERSION:')) {
-                continue;
-            }
-
-            // N - Structured Name (Last;First;Middle;Prefix;Suffix)
-            // Process N field FIRST as it has structured data with correct order
-            if (line.startsWith('N:') || line.startsWith('N;')) {
-                const parts = line.substring(line.indexOf(':') + 1).split(';');
-                if (parts[1]) data.fn = sanitizeValue(unescapeVCardValue(parts[1]));
-                if (parts[0]) data.ln = sanitizeValue(unescapeVCardValue(parts[0]));
-            }
-
-            // FN - Full Name (fallback only if N field didn't provide the data)
-            else if (line.startsWith('FN:') || line.startsWith('FN;')) {
-                const fullName = sanitizeValue(unescapeVCardValue(line.substring(line.indexOf(':') + 1)));
-                const parts = fullName.split(' ');
-                if (parts.length >= 2) {
-                    if (!data.fn) data.fn = parts[0];
-                    if (!data.ln) data.ln = parts.slice(1).join(' ');
-                } else {
-                    if (!data.fn) data.fn = fullName;
-                }
-            }
-
-            // ORG - Organization
-            else if (line.startsWith('ORG:') || line.startsWith('ORG;')) {
-                // VCF format is ORG:Company;Department;... - we only want the company name
-                data.org = sanitizeValue(unescapeVCardValue(line.substring(line.indexOf(':') + 1)).split(';')[0]);
-            }
-
-            // TITLE - Job Title
-            else if (line.startsWith('TITLE:') || line.startsWith('TITLE;')) {
-                data.title = sanitizeValue(unescapeVCardValue(line.substring(line.indexOf(':') + 1)));
-            }
-
-            // TEL - Phone (distinguish between mobile and work)
-            else if (line.startsWith('TEL')) {
-                const tel = sanitizeValue(line.substring(line.indexOf(':') + 1));
-                // Check if it's a work phone
-                if (line.includes('TYPE=WORK') || line.includes('type=work')) {
-                    data.telWork = tel;
-                } else if (!data.tel) {
-                    // Default to mobile if not specified
-                    data.tel = tel;
-                }
-            }
-
-            // EMAIL - Email
-            else if (line.startsWith('EMAIL')) {
-                const email = sanitizeValue(line.substring(line.indexOf(':') + 1));
-                // Basic email validation
-                if (email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-                    data.email = email;
-                }
-            }
-
-            // URL - Website
-            else if (line.startsWith('URL:') || line.startsWith('URL;')) {
-                const url = sanitizeValue(line.substring(line.indexOf(':') + 1).replace(/\\:/g, ':'));
-                // Basic URL validation
-                try {
-                    new URL(url);
-                    data.url = url;
-                } catch {
-                    console.warn('Invalid URL in vCard:', url);
-                }
-            }
-
-            // ADR - Address (format: ;;street;city;;zip;country)
-            else if (line.startsWith('ADR')) {
-                const adr = line.substring(line.indexOf(':') + 1);
-                const parts = adr.split(';');
-                // ADR format: POBox;ExtendedAddress;Street;City;Region;PostalCode;Country
-                if (parts.length >= 7) {
-                    data.street = sanitizeValue(unescapeVCardValue(parts[2] || ''));
-                    data.city = sanitizeValue(unescapeVCardValue(parts[3] || ''));
-                    data.zip = sanitizeValue(unescapeVCardValue(parts[5] || ''));
-                    data.country = sanitizeValue(unescapeVCardValue(parts[6] || ''));
-                }
-            }
-        }
-
-        // Validate that we have at least some meaningful data
-        if (!data.fn && !data.ln && !data.email && !data.tel) {
-            throw new Error('Invalid vCard: no contact information found');
-        }
-
-        return data;
-    }
-
-    // --- URL-Based Contact Data Encoding/Decoding ---
-    /**
-     * Sanitizes a string value to prevent injection attacks
-     * @param {string} value - The value to sanitize
-     * @returns {string} Sanitized value
-     */
-    function sanitizeValue(value) {
-        if (!value) return '';
-
-        // Convert to string and trim
-        let sanitized = String(value).trim();
-
-        // Remove null bytes and control characters (except newlines for addresses)
-        sanitized = sanitized.replace(/[\x00-\x08\x0B-\x0C\x0E-\x1F\x7F]/g, '');
-
-        // Limit length to prevent DoS
-        if (sanitized.length > CONFIG.MAX_FIELD_LENGTH) {
-            sanitized = sanitized.substring(0, CONFIG.MAX_FIELD_LENGTH);
-            console.warn(`Field truncated to ${CONFIG.MAX_FIELD_LENGTH} characters`);
-        }
-
-        return sanitized;
-    }
-
-    /**
-     * Encodes contact data into a compact URL parameter
-     * Uses short keys to minimize URL length for NFC chip capacity
-     * Sanitizes all input data to prevent injection attacks
-     * @param {Object} data - Contact data object
-     * @returns {string} URL-safe Base64-encoded JSON string (no "+", "/" or "=")
-     * @throws {Error} If data is invalid or encoding fails
-     */
-    function encodeContactDataToUrl(data) {
-        if (!data || typeof data !== 'object') {
-            throw new Error('Invalid contact data: must be an object');
-        }
-
-        // Map full field names to short keys (1-2 chars) to save space
-        const shortKeys = {
-            fn: 'n',      // First name
-            ln: 'l',      // Last name
-            org: 'o',     // Organization
-            title: 't',   // Title
-            tel: 'p',     // Phone (mobile)
-            telWork: 'w', // Work phone
-            email: 'e',   // Email
-            url: 'u',     // URL
-            street: 's',  // Street
-            city: 'c',    // City
-            zip: 'z',     // ZIP
-            country: 'k'  // Country (k for Kontry to avoid confusion)
-        };
-
-        // Create compact object with only filled fields (with sanitization)
-        const compactData = {};
-        for (const [fullKey, value] of Object.entries(data)) {
-            if (value && String(value).trim()) {
-                const shortKey = shortKeys[fullKey] || fullKey;
-                // Sanitize value before encoding
-                compactData[shortKey] = sanitizeValue(value);
-            }
-        }
-
-        // Validate that we have at least some data
-        if (Object.keys(compactData).length === 0) {
-            throw new Error('No valid contact data to encode');
-        }
-
-        try {
-            // Convert to JSON and encode to Base64
-            const json = JSON.stringify(compactData);
-            const base64 = btoa(unescape(encodeURIComponent(json))); // UTF-8 safe encoding
-            return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-        } catch (error) {
-            console.error('Failed to encode contact data:', error);
-            throw new Error('Failed to encode contact data: ' + error.message);
-        }
-    }
-
-    /**
-     * Decodes contact data from URL parameter
-     * Converts short keys back to full field names
-     * Accepts URL-safe Base64 (new chips) and standard Base64 (chips written before the switch)
-     * @param {string} encodedData - Base64-encoded data string
-     * @returns {Object} Contact data object with full field names
-     */
-    function decodeContactDataFromUrl(encodedData) {
-        try {
-            // Old chips contain a raw "+", which URLSearchParams turns into a space
-            const base64 = encodedData.replace(/[ -]/g, '+').replace(/_/g, '/');
-            const json = decodeURIComponent(escape(atob(base64))); // UTF-8 safe decoding
-            const compactData = JSON.parse(json);
-            if (!compactData || typeof compactData !== 'object') {
-                throw new Error('Contact data is not an object');
-            }
-
-            // Map short keys back to full field names
-            const fullKeys = {
-                n: 'fn',      // First name
-                l: 'ln',      // Last name
-                o: 'org',     // Organization
-                t: 'title',   // Title
-                p: 'tel',     // Phone (mobile)
-                w: 'telWork', // Work phone
-                e: 'email',   // Email
-                u: 'url',     // URL
-                s: 'street',  // Street
-                c: 'city',    // City
-                z: 'zip',     // ZIP
-                k: 'country'  // Country
-            };
-
-            const data = {};
-            for (const [shortKey, value] of Object.entries(compactData)) {
-                const fullKey = fullKeys[shortKey];
-                if (fullKey) data[fullKey] = sanitizeValue(value);
-            }
-            if (Object.keys(data).length === 0) {
-                throw new Error('No contact fields found');
-            }
-
-            return data;
-        } catch (error) {
-            console.error('[URL Decode] Failed to decode contact data:', error);
-            throw new Error(t('errors.invalidUrlData') || 'Ungültige URL-Daten');
-        }
-    }
-
-    /**
-     * Generates complete URL with contact data for NFC chip
-     * The data sits behind "#", so the browser never sends it to the web server.
-     * Size limits are checked by the callers.
-     * @param {Object} data - Contact data object
-     * @returns {string} Complete URL with encoded data in the fragment
-     * @throws {Error} If URL generation fails
-     */
-    function generateContactUrl(data) {
-        try {
-            const encodedData = encodeContactDataToUrl(data);
-            const baseUrl = window.location.origin + window.location.pathname;
-            const fullUrl = `${baseUrl}#d=${encodedData}`;
-
-            // Validate URL format
-            const urlObj = new URL(fullUrl);
-            if (urlObj.protocol !== 'http:' && urlObj.protocol !== 'https:') {
-                throw new Error('Invalid URL protocol: must be http or https');
-            }
-
-            return fullUrl;
-        } catch (error) {
-            console.error('Failed to generate contact URL:', error);
-            throw error;
-        }
-    }
-
-    /**
-     * Extracts the encoded contact data from a contact URL
-     * @param {string} urlString - URL from the address bar or from an NFC chip
-     * @returns {string|null} Encoded data from "#d=" (new chips) or "?d=" (old chips)
-     */
-    function getEncodedContactData(urlString) {
-        let url;
-        try {
-            url = new URL(urlString);
-        } catch {
-            return null;
-        }
-        return new URLSearchParams(url.hash.slice(1)).get('d') || url.searchParams.get('d');
-    }
-
-    /**
-     * Checks URL parameters for contact data and displays it
-     * Called on app initialization to handle "Link-Tree" workflow
-     * where contact data is passed via URL when NFC chip is scanned
-     */
-    function checkUrlParametersAndDisplay() {
-        const encodedData = getEncodedContactData(window.location.href);
-
-        if (!encodedData) {
-            // No URL data parameter, normal app mode
-            return;
-        }
-
-        try {
-            // Decode contact data from URL
-            const contactData = decodeContactDataFromUrl(encodedData);
-            console.log('[URL Read] Decoded contact data from URL:', contactData);
-
-            // --- NEU: Weihnachts-Check hier einfügen ---
-            showSeasonalGreeting(contactData);
-            // ------------------------------------------
-
-            // Store in app state
-            appState.scannedDataObject = contactData;
-
-            // Display contact card
-            displayParsedData(contactData);
-
-            // Show action buttons (Save as Contact)
-            if (readActions) {
-                readActions.classList.remove('hidden');
-            }
-
-            // Show iOS edit notice if applicable
-            updateIosEditNotice();
-
-            // Show raw data in debug section
-            if (rawDataOutput) {
-                const vcardString = createVCardString(contactData);
-                rawDataOutput.value = vcardString;
-            }
-
-            // Switch to Read tab to show the contact
-            switchTab('read-tab');
-
-            // Show success message
-            showMessage(t('messages.urlDataLoaded') || 'Kontaktdaten aus Link geladen', 'ok');
-            addLogEntry('Kontaktdaten aus URL-Parameter geladen', 'info');
-
-            // Clean URL (optional - removes the ?d=... parameter for cleaner appearance)
-            // Uncomment the next line if you want to clean the URL after loading
-            // window.history.replaceState({}, document.title, window.location.pathname);
-
-        } catch (error) {
-            console.error('[URL Read] Error decoding URL parameters:', error);
-            showMessage(t('errors.invalidUrlData') || 'Fehler beim Laden der Kontaktdaten aus dem Link', 'err');
-            addLogEntry('Fehler beim Dekodieren der URL-Parameter', 'err');
-        }
-    }
-
-    // --- UI & Display Logic ---
-    function createDataPair(label, value) {
-        if (value === undefined || value === null || String(value).trim() === '') return null;
+    state.eventLog.unshift({ time, message, type });
+    if (state.eventLog.length > CONFIG.MAX_LOG_ENTRIES) state.eventLog.pop();
+    const out = $('event-log-output');
+    if (!out) return;
+    out.replaceChildren();
+    for (const entry of state.eventLog) {
         const div = document.createElement('div');
-        div.className = 'data-pair';
-        const labelSpan = document.createElement('span');
-        labelSpan.className = 'data-pair-label';
-        labelSpan.textContent = label;
-        const valueSpan = document.createElement('span');
-        valueSpan.className = 'data-pair-value';
-        valueSpan.textContent = value;
-        div.appendChild(labelSpan);
-        div.appendChild(valueSpan);
-        return div;
+        div.className = `log-entry ${entry.type}`;
+        const ts = document.createElement('span');
+        ts.className = 'log-timestamp';
+        ts.textContent = entry.time;
+        div.append(ts, document.createTextNode(` ${entry.message}`));
+        out.appendChild(div);
     }
+}
 
-    function displayParsedData(data) {
-        contactCard.innerHTML = '';
-        const fragment = document.createDocumentFragment();
+function showMessage(text, type = 'info', duration = 4200) {
+    const banner = $('message-banner');
+    if (!banner) return;
+    banner.textContent = text;
+    banner.className = `message-banner ${type}`;
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => banner.classList.add('hidden'), duration);
+    addLog(text, type);
+}
 
-        const addPair = (labelKey, val) => {
-            const el = createDataPair(t(labelKey), val);
-            if (el) fragment.appendChild(el);
-        };
+function setBanner(id, text, type = 'info') {
+    const el = $(id);
+    if (!el) return;
+    if (!text) {
+        el.classList.add('hidden');
+        el.textContent = '';
+        return;
+    }
+    el.textContent = text;
+    el.className = `nfc-live-banner ${type}`;
+}
 
-        // Display contact data - show first name and last name as separate fields
-        addPair('fn', data.fn);
-        addPair('ln', data.ln);
-        addPair('org', data.org);
-        addPair('title', data.title);
-        addPair('tel', data.tel);
-        addPair('telWork', data.telWork);
-        addPair('email', data.email);
-        addPair('url', data.url);
+// ---------- i18n ----------
+async function loadTranslations() {
+    const browserLang = (navigator.language || 'de').split('-')[0];
+    const lang = ['de', 'en', 'es', 'fr'].includes(browserLang) ? browserLang : 'de';
+    try {
+        const res = await fetch(`./lang/${lang}.json`);
+        if (!res.ok) throw new Error('lang fetch failed');
+        state.translations = await res.json();
+        document.documentElement.lang = lang;
+    } catch {
+        try {
+            const res = await fetch('./lang/de.json');
+            if (res.ok) state.translations = await res.json();
+        } catch {
+            state.translations = {};
+        }
+        document.documentElement.lang = 'de';
+    }
+}
 
-        // Display address if any field is present
-        if (data.street || data.city || data.zip || data.country) {
-            const addressParts = [
-                data.street,
-                [data.zip, data.city].filter(Boolean).join(' '),
-                data.country
-            ].filter(Boolean);
-            if (addressParts.length > 0) {
-                addPair('address', addressParts.join(', '));
+function applyTranslations() {
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+        const key = el.dataset.i18n;
+        const val = t(key, '');
+        if (val && val !== key) el.textContent = val;
+    });
+    document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+        const key = el.dataset.i18nTitle;
+        const val = t(key, '');
+        if (val && val !== key) el.title = val;
+    });
+}
+
+// ---------- Theme (Pastell-Tag ↔ Sternennacht + Kopfneig-Fuchs) ----------
+function applyTheme(theme, notify = false) {
+    const next = theme === 'night' ? 'night' : 'pastel';
+    document.documentElement.setAttribute('data-theme', next);
+    safeStorageSet(STORAGE_KEYS.THEME, next);
+
+    const btn = $('theme-toggle-btn');
+    if (btn) {
+        btn.textContent = next === 'night' ? '☀️ Pastell' : '🌙 Nacht';
+        btn.setAttribute('aria-pressed', String(next === 'night'));
+    }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', next === 'night' ? '#0a1929' : '#0d9488');
+
+    if (notify) {
+        showMessage(
+            next === 'night'
+                ? 'Farbwelt: Sternennacht aktiv'
+                : 'Farbwelt: Pastell-Tag aktiv',
+            'info',
+            2200
+        );
+    }
+}
+
+function toggleTheme() {
+    const current = document.documentElement.getAttribute('data-theme');
+    applyTheme(current === 'night' ? 'pastel' : 'night', true);
+}
+
+function maybeTiltFoxOnce() {
+    if (safeStorageGet(STORAGE_KEYS.TILT_SEEN) === '1') return;
+    const foxBtn = $('fox-theme-trigger');
+    if (!foxBtn) return;
+    setTimeout(() => {
+        foxBtn.classList.add('tilt-once');
+        safeStorageSet(STORAGE_KEYS.TILT_SEEN, '1');
+        setTimeout(() => foxBtn.classList.remove('tilt-once'), 1200);
+    }, 1500);
+}
+
+// ---------- vCard Encode / Decode ----------
+function escapeVCardValue(value) {
+    return String(value || '')
+        .replace(/\\/g, '\\\\')
+        .replace(/;/g, '\\;')
+        .replace(/,/g, '\\,')
+        .replace(/\n/g, '\\n');
+}
+
+function unescapeVCardValue(value) {
+    return String(value || '')
+        .replace(/\\n/g, '\n')
+        .replace(/\\,/g, ',')
+        .replace(/\\;/g, ';')
+        .replace(/\\\\/g, '\\');
+}
+
+function createVCardString(data) {
+    const lines = ['BEGIN:VCARD', 'VERSION:3.0'];
+    const fullName = [data.fn, data.ln].filter(Boolean).join(' ').trim();
+    if (fullName) {
+        lines.push(`FN;CHARSET=UTF-8:${escapeVCardValue(fullName)}`);
+        lines.push(`N;CHARSET=UTF-8:${escapeVCardValue(data.ln || '')};${escapeVCardValue(data.fn || '')};;;`);
+    }
+    if (data.org) lines.push(`ORG;CHARSET=UTF-8:${escapeVCardValue(data.org)}`);
+    if (data.title) lines.push(`TITLE;CHARSET=UTF-8:${escapeVCardValue(data.title)}`);
+    if (data.tel) lines.push(`TEL;TYPE=CELL:${data.tel}`);
+    if (data.telWork) lines.push(`TEL;TYPE=WORK,VOICE:${data.telWork}`);
+    if (data.email) lines.push(`EMAIL;TYPE=INTERNET:${data.email}`);
+    if (data.url) lines.push(`URL:${data.url}`);
+    if (data.street || data.city || data.zip || data.country) {
+        lines.push(
+            `ADR;TYPE=WORK;CHARSET=UTF-8:;;${escapeVCardValue(data.street || '')};`
+            + `${escapeVCardValue(data.city || '')};;${escapeVCardValue(data.zip || '')};`
+            + `${escapeVCardValue(data.country || '')}`
+        );
+    }
+    lines.push('END:VCARD');
+    return lines.join('\r\n');
+}
+
+function parseVCard(vcfString) {
+    if (!vcfString || !vcfString.includes('BEGIN:VCARD') || !vcfString.includes('END:VCARD')) {
+        throw new Error('Ungültiges vCard-Format.');
+    }
+    const data = {};
+    const lines = String(vcfString)
+        .replace(/\r?\n[ \t]/g, '')
+        .split(/\r?\n/)
+        .map((line) => line.replace(/^[A-Za-z0-9-]+\.(?=[A-Za-z-]+[;:])/, ''));
+
+    for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('BEGIN:') || trimmed.startsWith('END:') || trimmed.startsWith('VERSION:')) {
+            continue;
+        }
+        const colonIdx = trimmed.indexOf(':');
+        if (colonIdx === -1) continue;
+        const header = trimmed.slice(0, colonIdx).toUpperCase();
+        const rawVal = trimmed.slice(colonIdx + 1);
+
+        if (header === 'N' || header.startsWith('N;')) {
+            const parts = rawVal.split(';');
+            if (parts[1]) data.fn = sanitizeValue(unescapeVCardValue(parts[1]));
+            if (parts[0]) data.ln = sanitizeValue(unescapeVCardValue(parts[0]));
+        } else if (header === 'FN' || header.startsWith('FN;')) {
+            const fullName = sanitizeValue(unescapeVCardValue(rawVal));
+            const parts = fullName.split(/\s+/);
+            if (!data.fn) data.fn = parts[0] || '';
+            if (!data.ln && parts.length > 1) data.ln = parts.slice(1).join(' ');
+        } else if (header === 'ORG' || header.startsWith('ORG;')) {
+            data.org = sanitizeValue(unescapeVCardValue(rawVal).split(';')[0]);
+        } else if (header === 'TITLE' || header.startsWith('TITLE;')) {
+            data.title = sanitizeValue(unescapeVCardValue(rawVal));
+        } else if (header === 'TEL' || header.startsWith('TEL;')) {
+            const tel = sanitizeValue(rawVal);
+            if (header.includes('WORK')) {
+                data.telWork = tel;
+            } else if (!data.tel) {
+                data.tel = tel;
+            }
+        } else if (header === 'EMAIL' || header.startsWith('EMAIL;')) {
+            const email = sanitizeValue(rawVal);
+            if (email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) data.email = email;
+        } else if (header === 'URL' || header.startsWith('URL;')) {
+            const urlCandidate = sanitizeValue(rawVal.replace(/\\:/g, ':'));
+            try {
+                const parsed = new URL(urlCandidate);
+                if (parsed.protocol === 'http:' || parsed.protocol === 'https:') data.url = urlCandidate;
+            } catch { /* ignore invalid URL */ }
+        } else if (header === 'ADR' || header.startsWith('ADR;')) {
+            const parts = rawVal.split(';');
+            if (parts.length >= 7) {
+                if (parts[2]) data.street = sanitizeValue(unescapeVCardValue(parts[2]));
+                if (parts[3]) data.city = sanitizeValue(unescapeVCardValue(parts[3]));
+                if (parts[5]) data.zip = sanitizeValue(unescapeVCardValue(parts[5]));
+                if (parts[6]) data.country = sanitizeValue(unescapeVCardValue(parts[6]));
             }
         }
-
-        contactCard.appendChild(fragment);
     }
 
-    function applyConfig(config) {
-        const selectedDesign = designs[config.design] || designs['vcard_standard'];
-
-        if (!isIOS()) {
-            updateManifest(selectedDesign);
-        }
-
-        const currentTheme = document.documentElement.getAttribute('data-theme');
-        if (currentTheme !== selectedDesign.theme) { applyTheme(selectedDesign.theme); }
-        if (selectedDesign.lockTheme) { if (themeSwitcher) themeSwitcher.classList.add('hidden'); } else { if (themeSwitcher) themeSwitcher.classList.remove('hidden'); }
-        const customerBtnImg = document.querySelector('.theme-btn[data-theme="customer-brand"] img');
-        if (customerBtnImg && selectedDesign.icons?.icon512) { customerBtnImg.src = selectedDesign.icons.icon512; }
-        if (selectedDesign.brandColors?.primary) { document.documentElement.style.setProperty('--primary-color-override', selectedDesign.brandColors.primary); }
-        if (selectedDesign.brandColors?.secondary) { document.documentElement.style.setProperty('--secondary-color-override', selectedDesign.brandColors.secondary); }
+    if (!data.fn && !data.ln && !data.email && !data.tel) {
+        throw new Error('Keine Kontaktdaten in der .vcf-Datei gefunden.');
     }
+    return data;
+}
 
-    // --- NFC Logic ---
-    /**
-     * Reads contact data from a single NDEF record
-     * Supports contact URLs written by this app and plain vCard records
-     * @param {NDEFRecord} record
-     * @returns {{data: Object, raw: string}|null} null if the record holds no contact data
-     */
-    function readContactRecord(record) {
-        const text = () => new TextDecoder().decode(record.data);
+// ---------- URL Encoding / Decoding (#d= privat!) ----------
+function encodeContactDataToUrl(data) {
+    const compact = {};
+    for (const [fullKey, val] of Object.entries(data)) {
+        const clean = sanitizeValue(val);
+        if (clean && SHORT_KEYS[fullKey]) compact[SHORT_KEYS[fullKey]] = clean;
+    }
+    if (Object.keys(compact).length === 0) {
+        throw new Error('Bitte zuerst mindestens einen Namen eintragen.');
+    }
+    const bytes = new TextEncoder().encode(JSON.stringify(compact));
+    let bin = '';
+    for (const b of bytes) bin += String.fromCharCode(b);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
 
-        if (record.recordType === 'url' || record.recordType === 'absolute-url') {
-            const encodedData = getEncodedContactData(text());
-            if (!encodedData) return null;
-            const data = decodeContactDataFromUrl(encodedData);
-            return { data, raw: createVCardString(data) };
-        }
+function decodeContactDataFromUrl(encodedData) {
+    const b64 = String(encodedData).replace(/[ -]/g, '+').replace(/_/g, '/');
+    const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+    const bin = atob(b64 + pad);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const json = new TextDecoder('utf-8').decode(bytes);
+    const compact = JSON.parse(json);
+    if (!compact || typeof compact !== 'object') throw new Error('Ungültige Link-Daten.');
+    const data = {};
+    for (const [shortKey, val] of Object.entries(compact)) {
+        const fullKey = FULL_KEYS[shortKey];
+        if (fullKey && val) data[fullKey] = sanitizeValue(val);
+    }
+    if (Object.keys(data).length === 0) throw new Error('Keine Kontaktfelder gefunden.');
+    return data;
+}
 
-        if (record.mediaType === 'text/vcard' || record.mediaType === 'text/x-vcard') {
-            const raw = text();
-            return { data: parseVCard(raw), raw };
-        }
+function generateContactUrl(data) {
+    const encoded = encodeContactDataToUrl(data);
+    const base = window.location.origin + window.location.pathname;
+    return `${base}#d=${encoded}`;
+}
 
+function getEncodedContactData(urlString) {
+    try {
+        const url = new URL(urlString);
+        return new URLSearchParams(url.hash.slice(1)).get('d') || url.searchParams.get('d');
+    } catch {
         return null;
     }
+}
 
-    /**
-     * Starts NFC scanning for reading vCard data from tags
-     * Sets up event listeners for reading and error handling
-     * @returns {Promise<void>}
-     * @throws {Error} If NFC scanning fails to start
-     */
-    async function startScanning() {
+// ---------- Form & Local Persistence ----------
+function getFormData() {
+    const form = $('nfc-write-form');
+    if (!form) return {};
+    const fd = new FormData(form);
+    const data = {};
+    for (const [k, v] of fd.entries()) {
+        const clean = sanitizeValue(v);
+        if (clean) data[k] = clean;
+    }
+    return data;
+}
+
+function setFormData(data, persist = true) {
+    const form = $('nfc-write-form');
+    if (!form) return;
+    form.reset();
+    for (const [k, v] of Object.entries(data || {})) {
+        const el = form.elements[k];
+        if (el && typeof el.value === 'string') el.value = v;
+    }
+    if (persist) saveOwnCard(data || {});
+    refreshMyCardUI();
+}
+
+function saveOwnCard(data) {
+    if (!data || Object.keys(data).length === 0) {
+        safeStorageRemove(STORAGE_KEYS.CARD);
+    } else {
+        safeStorageSet(STORAGE_KEYS.CARD, JSON.stringify(data));
+    }
+}
+
+function loadOwnCard() {
+    try {
+        const raw = safeStorageGet(STORAGE_KEYS.CARD);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+        return null;
+    }
+}
+
+function getNfcFormat() {
+    const checked = document.querySelector('input[name="nfcFormat"]:checked');
+    return checked?.value === 'vcard' ? 'vcard' : 'url';
+}
+
+function restoreNfcFormat() {
+    const saved = safeStorageGet(STORAGE_KEYS.FORMAT);
+    const val = saved === 'vcard' ? 'vcard' : 'url';
+    const radio = document.querySelector(`input[name="nfcFormat"][value="${val}"]`);
+    if (radio) radio.checked = true;
+}
+
+function validateCard(data) {
+    const errors = [];
+    if (!data.fn && !data.ln) errors.push('Bitte mindestens Vor- oder Nachnamen eingeben.');
+    if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) {
+        errors.push('Bitte eine gültige E-Mail-Adresse eingeben.');
+    }
+    if (data.url) {
         try {
-            const ndef = new NDEFReader();
+            const u = new URL(data.url);
+            if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('protocol');
+        } catch {
+            errors.push('Bitte eine gültige Webadresse mit https:// eingeben.');
+        }
+    }
+    return errors;
+}
 
-            // Start scanning
-            await ndef.scan({ signal: appState.abortController.signal });
-            setNfcBadge('scanning');
-            showMessage(t('messages.scanToReadInfo'), 'info');
-            addLogEntry('NFC Scanning started', 'info');
+function getInitials(data) {
+    const a = (data.fn || '').trim()[0] || '';
+    const b = (data.ln || '').trim()[0] || '';
+    return (a + b || 'KF').toUpperCase();
+}
 
-            // Handle reading events
-            ndef.onreading = (event) => {
-                try {
-                    const message = event.message;
-                    let vcardData = null;
+function buildSafeHref(kind, val) {
+    if (kind === 'tel') return `tel:${val.replace(/[^\d+]/g, '')}`;
+    if (kind === 'mailto') return `mailto:${val}`;
+    if (kind === 'url') {
+        try {
+            const u = new URL(val);
+            if (u.protocol === 'http:' || u.protocol === 'https:') return u.href;
+        } catch {
+            return '';
+        }
+    }
+    return '';
+}
 
-                    // Iterate through all records to find contact data
-                    for (const record of message.records) {
-                        const contact = readContactRecord(record);
-                        if (contact) {
-                            vcardData = contact.data;
+function formatAddress(data) {
+    return [data.street, [data.zip, data.city].filter(Boolean).join(' '), data.country]
+        .filter(Boolean)
+        .join(', ');
+}
 
-                            // Store in app state
-                            appState.scannedDataObject = vcardData;
+function renderHeroCard(container, data, emptyHtml = null) {
+    container.replaceChildren();
+    if (!data || Object.keys(data).length === 0) {
+        const p = document.createElement('p');
+        p.className = 'biz-empty';
+        p.textContent = emptyHtml || 'Noch keine eigene Karte hinterlegt – unten kurz ausfüllen, aus dem Adressbuch laden oder eine .vcf-Datei öffnen. KontaktFuchs merkt sie sich lokal auf diesem Gerät.';
+        container.appendChild(p);
+        return;
+    }
 
-                            // Display parsed data
-                            displayParsedData(vcardData);
+    const head = document.createElement('div');
+    head.className = 'biz-card-head';
 
-                            // Show raw data
-                            if (rawDataOutput) {
-                                rawDataOutput.value = contact.raw;
-                            }
+    const initials = document.createElement('div');
+    initials.className = 'biz-initials';
+    initials.textContent = getInitials(data);
 
-                            // Show action buttons
-                            if (readActions) {
-                                readActions.classList.remove('hidden');
-                            }
+    const textWrap = document.createElement('div');
+    const nameEl = document.createElement('p');
+    nameEl.className = 'biz-name';
+    nameEl.textContent = [data.fn, data.ln].filter(Boolean).join(' ') || data.org || 'Kontakt';
+    textWrap.appendChild(nameEl);
 
-                            // Show iOS edit notice if applicable
-                            updateIosEditNotice();
+    const roleText = [data.title, data.org].filter(Boolean).join(' · ');
+    if (roleText) {
+        const roleEl = document.createElement('p');
+        roleEl.className = 'biz-role';
+        roleEl.textContent = roleText;
+        textWrap.appendChild(roleEl);
+    }
 
-                            // Expand read result container
-                            if (readResultContainer) {
-                                readResultContainer.classList.remove('expanded');
-                                autoExpandToFitScreen(readResultContainer);
-                            }
+    head.append(initials, textWrap);
+    container.appendChild(head);
 
-                            // Visual feedback
-                            if ('vibrate' in navigator) {
-                                navigator.vibrate(200);
-                            }
-                            setNfcBadge('success', t('status.success'));
-                            showMessage(t('messages.readSuccess') || 'vCard erfolgreich gelesen!', 'ok');
-                            addLogEntry('vCard successfully read from NFC tag', 'ok');
+    const meta = document.createElement('div');
+    meta.className = 'biz-meta';
 
-                            // Reset to scanning state after success
-                            setTimeout(() => {
-                                if (!appState.abortController?.signal.aborted) {
-                                    setNfcBadge('scanning');
-                                }
-                            }, 2000);
+    const addItem = (icon, value, linkKind = null) => {
+        if (!value) return;
+        const row = document.createElement('div');
+        row.className = 'biz-meta-item';
+        const ic = document.createElement('span');
+        ic.setAttribute('aria-hidden', 'true');
+        ic.textContent = icon;
+        row.appendChild(ic);
 
-                            break;
-                        }
-                    }
-
-                    // If no vCard found
-                    if (!vcardData) {
-                        showMessage(t('errors.noVcardFound') || 'Kein vCard-Datensatz auf dem Tag gefunden', 'err');
-                        addLogEntry('No vCard data found on NFC tag', 'err');
-                    }
-                } catch (readError) {
-                    ErrorHandler.handle(readError, 'NFCRead');
-                }
-            };
-
-            // Handle reading errors
-            ndef.onreadingerror = (event) => {
-                const error = new Error('Error reading NFC tag');
-                ErrorHandler.handle(error, 'NFCReadError');
-            };
-
-        } catch (error) {
-            if (error.name !== 'AbortError') {
-                ErrorHandler.handle(error, 'NFCScan');
+        const href = linkKind ? buildSafeHref(linkKind, value) : '';
+        if (href) {
+            const a = document.createElement('a');
+            a.href = href;
+            if (linkKind === 'url') {
+                a.target = '_blank';
+                a.rel = 'noopener noreferrer';
             }
-            abortNfcAction();
-            startCooldown();
+            a.textContent = value;
+            row.appendChild(a);
+        } else {
+            const span = document.createElement('span');
+            span.textContent = value;
+            row.appendChild(span);
+        }
+        meta.appendChild(row);
+    };
+
+    addItem('📱', data.tel, 'tel');
+    addItem('☎️', data.telWork, 'tel');
+    addItem('✉️', data.email, 'mailto');
+    addItem('🌐', data.url, 'url');
+    addItem('📍', formatAddress(data));
+
+    if (meta.childElementCount > 0) container.appendChild(meta);
+}
+
+function refreshMyCardUI() {
+    const data = getFormData();
+    const preview = $('my-card-preview');
+    const pill = $('chip-fit-pill');
+    const payloadOut = $('payload-output');
+    const payloadSize = $('payload-size');
+    const qrPanel = $('my-qr-panel');
+
+    renderHeroCard(preview, data);
+
+    const hasData = Object.keys(data).length > 0;
+    const shareBtn = $('share-vcf-btn');
+    if (shareBtn) {
+        shareBtn.classList.toggle('hidden', !hasData || !navigator.share);
+    }
+
+    if (!hasData) {
+        if (pill) {
+            pill.textContent = 'Bereit für deine Karte';
+            pill.className = 'status-pill';
+        }
+        if (payloadOut) payloadOut.value = '';
+        if (payloadSize) {
+            payloadSize.textContent = '0 Bytes';
+            payloadSize.className = 'payload-size';
+        }
+        if (qrPanel && !qrPanel.classList.contains('hidden')) {
+            $('my-qr-mount')?.replaceChildren();
+            qrPanel.classList.add('hidden');
+        }
+        return;
+    }
+
+    const format = getNfcFormat();
+    const vcard = createVCardString(data);
+    const vcardBytes = byteLength(vcard);
+    let url = '';
+    let urlBytes = 0;
+    try {
+        url = generateContactUrl(data);
+        urlBytes = byteLength(url);
+    } catch {
+        url = '';
+    }
+
+    const activeBytes = format === 'vcard' ? vcardBytes : urlBytes;
+    if (pill) {
+        if (activeBytes <= CONFIG.NTAG215_MAX) {
+            pill.textContent = `✓ Passt auf NTAG215 & 216 (${activeBytes} B)`;
+            pill.className = 'status-pill ok';
+        } else if (activeBytes <= CONFIG.NTAG216_MAX) {
+            pill.textContent = `ℹ️ NTAG216 empfohlen (${activeBytes} B)`;
+            pill.className = 'status-pill warn';
+        } else {
+            pill.textContent = `⚠️ Für NFC kürzen (${activeBytes} / ${CONFIG.NTAG216_MAX} B)`;
+            pill.className = 'status-pill err';
         }
     }
 
-    /**
-     * Handles NFC action (read or write) with race condition protection
-     * Uses a lock mechanism to prevent concurrent NFC operations
-     * @returns {Promise<void>}
-     */
-    async function handleNfcAction() {
-        // Race condition protection: Check and set atomically
-        // If already active or in cooldown, exit immediately
-        if (appState.isNfcActionActive || appState.isCooldownActive) {
-            console.warn('[NFC] Operation already in progress or in cooldown');
-            return;
-        }
-
-        // Set lock immediately to prevent race conditions
-        appState.isNfcActionActive = true;
-
-        // Double-check after setting (defense in depth)
-        // Small delay to ensure any concurrent calls have set their flag
-        await new Promise(resolve => setTimeout(resolve, 10));
-
-        const writeTab = document.getElementById('write-tab');
-        const isWriteMode = writeTab?.classList.contains('active') || false;
-
-        appState.abortController = new AbortController();
-
-        // Read Mode
-        if (!isWriteMode) {
-            await startScanning();
-            return;
-        }
-
-        // Write Mode
-        appState.nfcTimeoutId = setTimeout(() => {
-            if (appState.abortController && !appState.abortController.signal.aborted) {
-                appState.abortController.abort(new DOMException('NFC Operation Timed Out', 'TimeoutError'));
-            }
-        }, CONFIG.NFC_WRITE_TIMEOUT);
-
-        try {
-            const ndef = new NDEFReader();
-            const validationErrors = validateForm();
-            if (validationErrors.length > 0) {
-                throw new Error(validationErrors.join('\n'));
-            }
-
-            setNfcBadge('writing');
-            const formData = getFormData();
-
-            // Generate URL with contact data for Link-Tree style workflow
-            const contactUrl = generateContactUrl(formData);
-
-            // Create NDEF message with URL record (auto-opens browser on scan)
-            const message = {
-                records: [{
-                    recordType: "url",
-                    data: contactUrl
-                }]
-            };
-
-            // Log URL size for debugging
-            console.log('[NFC Write] Generated URL:', contactUrl);
-            console.log('[NFC Write] URL length:', contactUrl.length, 'bytes');
-            addLogEntry(`URL-Länge: ${contactUrl.length} Bytes`, 'info');
-
-            await writeWithRetries(ndef, message);
-        } catch (error) {
-            clearTimeout(appState.nfcTimeoutId);
-            if (error.name !== 'AbortError') {
-                ErrorHandler.handle(error, 'NFCAction');
-            } else if (error.message === 'NFC Operation Timed Out') {
-                const timeoutError = new DOMException('Write operation timed out.', 'TimeoutError');
-                ErrorHandler.handle(timeoutError, 'NFCAction');
-            }
-            abortNfcAction();
-            startCooldown();
-        }
+    if (payloadOut) {
+        payloadOut.value = format === 'vcard'
+            ? `Reine vCard (text/vcard, ${vcardBytes} Bytes):\n\n${vcard}`
+            : `Universal-Link #d= (${urlBytes} Bytes):\n${url}\n\n--- vCard (${vcardBytes} Bytes) ---\n${vcard}`;
+    }
+    if (payloadSize) {
+        payloadSize.textContent = `Aktiv (${format === 'vcard' ? 'vCard' : 'Link #d='}): ${activeBytes} B · NTAG215 bis ${CONFIG.NTAG215_MAX} B · NTAG216 bis ${CONFIG.NTAG216_MAX} B`;
+        payloadSize.classList.toggle('limit-exceeded', activeBytes > CONFIG.NTAG216_MAX);
     }
 
-    async function writeWithRetries(ndef, message) {
+    if (qrPanel && !qrPanel.classList.contains('hidden') && url) {
+        renderQrIntoMount(url);
+    }
+}
+
+function renderQrIntoMount(url) {
+    const mount = $('my-qr-mount');
+    if (!mount) return;
+    mount.replaceChildren();
+    try {
+        const code = qrErzeugen(url, { stufe: 'L' });
+        mount.appendChild(qrAlsSvg(code, 'QR-Code der eigenen KontaktFuchs-Visitenkarte'));
+    } catch {
+        const p = document.createElement('p');
+        p.className = 'muted';
+        p.textContent = 'Die Angaben sind zu umfangreich für einen kompakten QR-Code. Bitte etwas kürzen.';
+        mount.appendChild(p);
+    }
+}
+
+// ---------- Tabs ----------
+function switchTab(tabId) {
+    abortNfc();
+    state.activeTab = tabId;
+    document.querySelectorAll('.tab-link').forEach((btn) => {
+        const active = btn.dataset.tab === tabId;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+    });
+    document.querySelectorAll('.tab-content').forEach((sec) => {
+        sec.classList.toggle('active', sec.id === tabId);
+    });
+    if (tabId === 'my-card-tab') refreshMyCardUI();
+    if (tabId === 'weg-tab') safeStorageSet(STORAGE_KEYS.WEG_SEEN, '1');
+}
+
+// ---------- Received Contact View ----------
+function displayReceivedContact(data, rawVcard, sourceLabel = 'Empfangen') {
+    state.receivedData = data;
+    const emptyView = $('receive-empty-view');
+    const cardView = $('received-card-view');
+    const hero = $('contact-hero');
+    const list = $('contact-card');
+    const rawDetails = $('receive-raw-details');
+    const rawOut = $('raw-data-output');
+    const pill = $('receive-source-pill');
+    const shareBtn = $('share-scanned-btn');
+
+    renderHeroCard(hero, data);
+
+    list.replaceChildren();
+    const pairs = [
+        ['Vorname', data.fn],
+        ['Nachname', data.ln],
+        ['Firma', data.org],
+        ['Position', data.title],
+        ['Telefon (Mobil)', data.tel, 'tel'],
+        ['Telefon (Arbeit)', data.telWork, 'tel'],
+        ['E-Mail', data.email, 'mailto'],
+        ['Webseite', data.url, 'url'],
+        ['Adresse', formatAddress(data)],
+    ];
+    for (const [label, val, linkKind] of pairs) {
+        if (!val) continue;
+        const row = document.createElement('div');
+        row.className = 'data-pair';
+        const lSpan = document.createElement('span');
+        lSpan.className = 'data-pair-label';
+        lSpan.textContent = label;
+        const vSpan = document.createElement('span');
+        vSpan.className = 'data-pair-value';
+        const href = linkKind ? buildSafeHref(linkKind, val) : '';
+        if (href) {
+            const a = document.createElement('a');
+            a.href = href;
+            if (linkKind === 'url') { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+            a.textContent = val;
+            vSpan.appendChild(a);
+        } else {
+            vSpan.textContent = val;
+        }
+        row.append(lSpan, vSpan);
+        list.appendChild(row);
+    }
+
+    if (rawOut) rawOut.value = rawVcard || createVCardString(data);
+    if (pill) {
+        pill.textContent = sourceLabel;
+        pill.className = 'status-pill ok';
+    }
+    emptyView?.classList.add('hidden');
+    cardView?.classList.remove('hidden');
+    rawDetails?.classList.remove('hidden');
+    shareBtn?.classList.toggle('hidden', !navigator.share);
+}
+
+function checkUrlForContact() {
+    const encoded = getEncodedContactData(window.location.href);
+    if (!encoded) return false;
+    try {
+        const data = decodeContactDataFromUrl(encoded);
+        displayReceivedContact(data, createVCardString(data), '✓ Über Link geladen');
+        switchTab('read-tab');
+        showMessage('Visitenkarte empfangen – bereit zum Speichern.', 'ok', 3500);
+        return true;
+    } catch (err) {
+        showMessage(err.message || 'Die Kontaktdaten im Link konnten nicht gelesen werden.', 'err');
+        return false;
+    }
+}
+
+// ---------- Save / Share / Import ----------
+function downloadVcf(data) {
+    const errors = validateCard(data);
+    if (errors.length > 0) {
+        showMessage(errors[0], 'err');
+        return;
+    }
+    const vcard = createVCardString(data);
+    const size = byteLength(vcard);
+    if (size > CONFIG.MAX_VCF_DOWNLOAD) {
+        showMessage(`Kontaktdatei ist zu groß (${size} Bytes).`, 'err');
+        return;
+    }
+    const name = [data.fn, data.ln].filter(Boolean).join('_').replace(/[^a-z0-9äöüß_-]/gi, '_') || 'kontakt';
+    const filename = `${name}.vcf`;
+
+    if (isIOS()) {
+        window.location.href = 'data:text/vcard;charset=utf-8,' + encodeURIComponent(vcard);
+        showMessage('Kontakt wird geöffnet – oben auf „Speichern“ tippen.', 'ok', 5000);
+        return;
+    }
+
+    const blob = new Blob([vcard], { type: 'text/vcard;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showMessage(`Gespeichert als ${filename} (${size} Bytes).`, 'ok');
+}
+
+async function shareVcf(data) {
+    const errors = validateCard(data);
+    if (errors.length > 0) {
+        showMessage(errors[0], 'err');
+        return;
+    }
+    if (!navigator.share) {
+        downloadVcf(data);
+        return;
+    }
+    const vcard = createVCardString(data);
+    const name = [data.fn, data.ln].filter(Boolean).join('_').replace(/[^a-z0-9äöüß_-]/gi, '_') || 'kontakt';
+    const file = new File([vcard], `${name}.vcf`, { type: 'text/vcard' });
+    try {
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            await navigator.share({ files: [file], title: `${data.fn || ''} ${data.ln || ''}`.trim() || 'Visitenkarte' });
+        } else {
+            await navigator.share({ title: 'KontaktFuchs Visitenkarte', url: generateContactUrl(data) });
+        }
+        showMessage('Visitenkarte geteilt.', 'ok', 2800);
+    } catch (err) {
+        if (err.name !== 'AbortError') downloadVcf(data);
+    }
+}
+
+function handleVcfFileInput(event, target) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+        try {
+            const parsed = parseVCard(String(reader.result || ''));
+            if (target === 'receive') {
+                displayReceivedContact(parsed, createVCardString(parsed), '📂 Aus .vcf geladen');
+                switchTab('read-tab');
+                showMessage('Kontaktdatei geöffnet.', 'ok');
+            } else {
+                setFormData(parsed, true);
+                const details = $('card-editor-details');
+                if (details) details.open = false;
+                showMessage('Eigene Karte aus .vcf übernommen und lokal gespeichert.', 'ok');
+            }
+        } catch (err) {
+            showMessage(err.message || 'Die .vcf-Datei konnte nicht gelesen werden.', 'err');
+        } finally {
+            event.target.value = '';
+        }
+    };
+    reader.readAsText(file, 'utf-8');
+}
+
+async function importFromContacts() {
+    if (!('contacts' in navigator && 'ContactsManager' in window)) {
+        showMessage('Direkter Adressbuch-Import wird auf diesem Gerät nicht angeboten. Nutze einfach „.vcf-Datei laden“.', 'info');
+        return;
+    }
+    try {
+        const contacts = await navigator.contacts.select(['name', 'email', 'tel', 'address'], { multiple: false });
+        if (!contacts || contacts.length === 0) return;
+        const c = contacts[0];
+        const data = {};
+        if (c.name?.[0]) {
+            const parts = c.name[0].trim().split(/\s+/);
+            data.fn = parts[0] || '';
+            if (parts.length > 1) data.ln = parts.slice(1).join(' ');
+        }
+        if (c.email?.[0]) data.email = c.email[0];
+        if (c.tel?.[0]) data.tel = c.tel[0];
+        if (c.tel?.[1]) data.telWork = c.tel[1];
+        if (c.address?.[0] && typeof c.address[0] === 'object') {
+            data.street = c.address[0].addressLine?.[0] || '';
+            data.city = c.address[0].city || '';
+            data.zip = c.address[0].postalCode || '';
+            data.country = c.address[0].country || '';
+        }
+        setFormData(data, true);
+        showMessage('Kontakt übernommen und lokal gespeichert.', 'ok');
+    } catch (err) {
+        if (err.name !== 'AbortError') showMessage('Adressbuch-Import wurde abgebrochen oder ist nicht verfügbar.', 'info');
+    }
+}
+
+// ---------- Web NFC ----------
+function abortNfc() {
+    clearTimeout(state.nfcTimeoutId);
+    if (state.abortController && !state.abortController.signal.aborted) {
+        state.abortController.abort();
+    }
+    state.abortController = null;
+    state.isNfcBusy = false;
+    setBanner('write-nfc-banner', '');
+    setBanner('read-nfc-banner', '');
+}
+
+function readContactRecord(record) {
+    const decoder = new TextDecoder();
+    if (record.recordType === 'url' || record.recordType === 'absolute-url') {
+        const encoded = getEncodedContactData(decoder.decode(record.data));
+        if (!encoded) return null;
+        const data = decodeContactDataFromUrl(encoded);
+        return { data, raw: createVCardString(data), source: '📲 Per NFC-Link gelesen' };
+    }
+    if (record.mediaType === 'text/vcard' || record.mediaType === 'text/x-vcard') {
+        const raw = decoder.decode(record.data);
+        return { data: parseVCard(raw), raw, source: '📲 Per NFC-vCard gelesen' };
+    }
+    return null;
+}
+
+async function writeNfcCard() {
+    if (!('NDEFReader' in window)) {
+        showMessage(
+            'Physische NFC-Karten lassen sich nur mit Chrome auf Android beschreiben. Nutze direkt hier deinen Offline-QR-Code oder speichere die .vcf-Datei!',
+            'info',
+            6000
+        );
+        return;
+    }
+    if (state.isNfcBusy) return;
+
+    const data = getFormData();
+    const errors = validateCard(data);
+    if (errors.length > 0) {
+        showMessage(errors[0], 'err');
+        const details = $('card-editor-details');
+        if (details) details.open = true;
+        return;
+    }
+
+    const format = getNfcFormat();
+    let message;
+    let payloadBytes;
+
+    if (format === 'vcard') {
+        const vcard = createVCardString(data);
+        const bytes = new TextEncoder().encode(vcard);
+        payloadBytes = bytes.byteLength;
+        message = {
+            records: [{ recordType: 'mime', mediaType: 'text/vcard', data: bytes }],
+        };
+    } else {
+        const url = generateContactUrl(data);
+        payloadBytes = byteLength(url);
+        message = {
+            records: [{ recordType: 'url', data: url }],
+        };
+    }
+
+    if (payloadBytes > CONFIG.NTAG216_MAX) {
+        showMessage(`Daten sind zu groß für den NFC-Chip (${payloadBytes} / ${CONFIG.NTAG216_MAX} Bytes). Bitte etwas kürzen.`, 'err');
+        return;
+    }
+
+    state.isNfcBusy = true;
+    state.abortController = new AbortController();
+    setBanner('write-nfc-banner', 'Jetzt NFC-Karte an die Rückseite des Handys halten …', 'info');
+
+    state.nfcTimeoutId = setTimeout(() => {
+        if (state.abortController && !state.abortController.signal.aborted) {
+            state.abortController.abort(new DOMException('Zeitüberschreitung', 'TimeoutError'));
+        }
+    }, CONFIG.NFC_WRITE_TIMEOUT);
+
+    try {
+        const ndef = new window.NDEFReader();
         for (let attempt = 1; attempt <= CONFIG.MAX_WRITE_RETRIES; attempt++) {
             try {
-                showMessage(t('messages.writeAttempt', { replace: { attempt, total: CONFIG.MAX_WRITE_RETRIES } }), 'info', CONFIG.NFC_WRITE_TIMEOUT);
-                await ndef.write(message, { signal: appState.abortController.signal });
-                clearTimeout(appState.nfcTimeoutId);
-                setNfcBadge('success', t('status.success'));
-                showMessage(t('messages.writeSuccess'), 'ok');
+                await ndef.write(message, { signal: state.abortController.signal });
+                clearTimeout(state.nfcTimeoutId);
+                if ('vibrate' in navigator) navigator.vibrate(140);
+                setBanner('write-nfc-banner', `✓ Visitenkarte erfolgreich beschrieben (${payloadBytes} Bytes)!`, 'ok');
+                showMessage('NFC-Karte fertig – einfach mit einem anderen Handy testen!', 'ok');
+                setTimeout(() => {
+                    if (state.activeTab === 'my-card-tab') setBanner('write-nfc-banner', '');
+                }, 4000);
+                break;
+            } catch (err) {
+                if (attempt === CONFIG.MAX_WRITE_RETRIES || err.name === 'AbortError' || err.name === 'TimeoutError') {
+                    throw err;
+                }
+                await new Promise((r) => setTimeout(r, CONFIG.WRITE_RETRY_DELAY));
+            }
+        }
+    } catch (err) {
+        clearTimeout(state.nfcTimeoutId);
+        const msg = err.name === 'NotAllowedError'
+            ? 'NFC-Berechtigung wurde nicht erteilt.'
+            : err.name === 'TimeoutError'
+                ? 'Keine NFC-Karte erkannt – bitte noch einmal kurz an die Rückseite halten.'
+                : 'NFC-Schreiben hat nicht geklappt. Karte kurz ruhig anlegen und erneut tippen.';
+        setBanner('write-nfc-banner', msg, 'err');
+        addLog(`NFC-Write Fehler: ${err.name || err.message}`, 'err');
+    } finally {
+        state.isNfcBusy = false;
+        state.abortController = null;
+    }
+}
 
-                const timeoutId = setTimeout(() => {
-                    if (appState.gracePeriodTimeoutId === timeoutId) {
-                        abortNfcAction();
-                        startCooldown();
+async function scanNfcCard() {
+    if (!('NDEFReader' in window)) return;
+    if (state.isNfcBusy) return;
+    state.isNfcBusy = true;
+    state.abortController = new AbortController();
+    setBanner('read-nfc-banner', 'Suche NFC-Karte … bitte kurz an die Rückseite halten.', 'info');
+
+    try {
+        const ndef = new window.NDEFReader();
+        await ndef.scan({ signal: state.abortController.signal });
+        ndef.onreading = (event) => {
+            try {
+                for (const record of event.message.records) {
+                    const hit = readContactRecord(record);
+                    if (hit) {
+                        if ('vibrate' in navigator) navigator.vibrate(140);
+                        displayReceivedContact(hit.data, hit.raw, hit.source);
+                        setBanner('read-nfc-banner', '');
+                        showMessage('Visitenkarte erfolgreich gelesen!', 'ok');
+                        abortNfc();
+                        return;
                     }
-                }, CONFIG.WRITE_SUCCESS_GRACE_PERIOD);
-                appState.gracePeriodTimeoutId = timeoutId;
-
-                return;
-            } catch (error) {
-                console.warn(`Write attempt ${attempt} failed:`, error);
-                if (attempt === CONFIG.MAX_WRITE_RETRIES || ['TimeoutError', 'AbortError'].includes(error.name)) {
-                    throw error;
                 }
-                await new Promise(resolve => setTimeout(resolve, CONFIG.WRITE_RETRY_DELAY));
-            }
-        }
-    }
-
-    // --- Data Processing & Form Handling ---
-    /**
-     * Extracts and returns form data as a clean object
-     * Only includes fields with non-empty values
-     * @returns {Object} Contact data object with trimmed values
-     */
-    function getFormData() {
-        const formData = new FormData(form);
-        const data = {};
-        for (const [key, value] of formData.entries()) {
-            if (String(value).trim()) data[key] = String(value).trim();
-        }
-        return data;
-    }
-
-    function updatePayloadOnChange() {
-        const writeTab = document.getElementById('write-tab');
-        if (!writeTab?.classList.contains('active')) return;
-
-        if (!payloadOutput || !payloadSize || !nfcStatusBadge) {
-            console.warn('[Payload] Missing UI elements, skipping payload update');
-            return;
-        }
-
-        const formData = getFormData();
-
-        // Empty form: nothing to encode yet
-        if (Object.keys(formData).length === 0) {
-            payloadOutput.value = '';
-            payloadSize.textContent = '';
-            payloadSize.title = '';
-            payloadSize.classList.remove('limit-exceeded');
-            nfcStatusBadge.disabled = false;
-            return;
-        }
-
-        // Generate URL for NFC chip (Link-Tree workflow)
-        const contactUrl = generateContactUrl(formData);
-
-        // Show both vCard (for reference) and URL in payload output
-        const vcardString = createVCardString(formData);
-        payloadOutput.value = `URL (wird auf Chip geschrieben):\n${contactUrl}\n\n--- vCard (Referenz) ---\n${vcardString}`;
-
-        // Calculate URL size (this is what actually gets written to the chip)
-        const urlByteCount = new TextEncoder().encode(contactUrl).length;
-        const vcardByteCount = new TextEncoder().encode(vcardString).length;
-
-        // Display size info with chip recommendations
-        payloadSize.textContent = `URL: ${urlByteCount} Bytes | vCard: ${vcardByteCount} Bytes | Empfohlen: NTAG215 (${CONFIG.NTAG215_MAX_URL}B) oder NTAG216 (${CONFIG.NTAG216_MAX_URL}B)`;
-
-        // Block only what no supported chip can hold, hint when an NTAG216 is needed
-        const needsNtag216 = urlByteCount > CONFIG.NTAG215_MAX_URL;
-        const isOverLimit = urlByteCount > CONFIG.NTAG216_MAX_URL;
-        payloadSize.classList.toggle('limit-exceeded', needsNtag216);
-        nfcStatusBadge.disabled = isOverLimit;
-
-        const hint = isOverLimit
-            ? t('errors.urlTooLong', { replace: { size: urlByteCount, max: CONFIG.NTAG216_MAX_URL } })
-            : needsNtag216 ? t('messages.ntag216Needed') : '';
-        payloadSize.title = hint;
-        if (hint) payloadSize.textContent += ` | ${hint}`;
-    }
-
-    /**
-     * Validates form data before NFC write operation
-     * Checks for required fields, valid formats, and size constraints
-     * @returns {string[]} Array of error messages (empty if valid)
-     */
-    function validateForm() {
-        const errors = [];
-        const formData = getFormData();
-
-        // Check if at least a name is provided
-        if (!formData.fn && !formData.ln) {
-            errors.push(t('errors.missingName'));
-        }
-
-        // Validate email format
-        const emailInput = form.elements['email'];
-        if(emailInput && emailInput.value) {
-            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-            if (!emailRegex.test(emailInput.value)) {
-                errors.push(t('errors.invalidEmail'));
-            }
-        }
-
-        // Validate URL format
-        const urlInput = form.elements['url'];
-        if(urlInput && urlInput.value) {
-            try {
-                new URL(urlInput.value);
-            } catch {
-                errors.push(t('errors.invalidUrl'));
-            }
-        }
-
-        // Check URL payload size (for Link-Tree workflow)
-        if (Object.keys(formData).length > 0) {
-            const urlByteSize = new TextEncoder().encode(generateContactUrl(formData)).length;
-            if (urlByteSize > CONFIG.NTAG216_MAX_URL) {
-                errors.push(t('errors.urlTooLong', { replace: { size: urlByteSize, max: CONFIG.NTAG216_MAX_URL } }));
-            }
-        }
-
-        return errors;
-    }
-
-    // --- Helper & State Functions ---
-    function startCooldown() { appState.isCooldownActive = true; setNfcBadge('cooldown'); setTimeout(() => { appState.isCooldownActive = false; if ('NDEFReader' in window) setNfcBadge('idle'); }, CONFIG.COOLDOWN_DURATION) }
-    function abortNfcAction() { clearTimeout(appState.nfcTimeoutId); if (appState.gracePeriodTimeoutId) { clearTimeout(appState.gracePeriodTimeoutId); appState.gracePeriodTimeoutId = null; } if (appState.abortController && !appState.abortController.signal.aborted) { appState.abortController.abort(new DOMException('User aborted', 'AbortError')); } appState.abortController = null; appState.isNfcActionActive = false; }
-    function addLogEntry(message, type = 'info') { const timestamp = new Date().toLocaleTimeString(document.documentElement.lang, { hour: '2-digit', minute: '2-digit', second: '2-digit' }); appState.eventLog.unshift({ timestamp, message, type }); if (appState.eventLog.length > CONFIG.MAX_LOG_ENTRIES) appState.eventLog.pop(); renderLog(); }
-    function renderLog() { if (!eventLogOutput) return; eventLogOutput.innerHTML = ''; appState.eventLog.forEach(entry => { const div = document.createElement('div'); div.className = `log-entry ${entry.type}`; const timestamp = document.createElement('span'); timestamp.className = 'log-timestamp'; timestamp.textContent = entry.timestamp; const message = document.createTextNode(` ${entry.message}`); div.appendChild(timestamp); div.appendChild(message); eventLogOutput.appendChild(div); }); }
-
-    // --- UI/UX Functions ---
-    function updateManifest(design) {
-        const manifestLink = document.querySelector('link[rel="manifest"]');
-        if (!manifestLink) return;
-
-        // Revoke old blob URL if exists
-        const oldHref = manifestLink.href;
-        if (oldHref && oldHref.startsWith('blob:')) {
-            BlobUrlManager.revoke(oldHref);
-        }
-
-        const newManifest = {
-            name: design.appName,
-            short_name: design.short_name,
-            start_url: "/vCard/index.html",
-            scope: "/vCard/",
-            display: "standalone",
-            background_color: "#ffffff",
-            theme_color: design.brandColors.primary || "#f04e37",
-            orientation: "portrait-primary",
-            icons: [
-                { src: design.icons.icon192, sizes: "192x192", type: "image/png" },
-                { src: design.icons.icon512, sizes: "512x512", type: "image/png" }
-            ]
-        };
-
-        const blob = new Blob([JSON.stringify(newManifest)], { type: 'application/json' });
-        manifestLink.href = BlobUrlManager.create(blob); // Use BlobUrlManager instead of direct URL.createObjectURL
-    }
-    function applyTheme(themeName) { const themeButtons = document.querySelectorAll('.theme-btn'); document.documentElement.setAttribute('data-theme', themeName); localStorage.setItem('vcard-theme', themeName); themeButtons.forEach(btn => { btn.classList.toggle('active', btn.dataset.theme === themeName); }); const metaThemeColor = document.querySelector('meta[name="theme-color"]'); if (metaThemeColor) { const colors = { dark: '#0f172a', light: '#f8f9fa', 'customer-brand': '#FCFCFD' }; metaThemeColor.setAttribute('content', colors[themeName] || '#FCFCFD'); } }
-    function setupReadTabInitialState() {
-        contactCard.innerHTML = '';
-        const p = document.createElement('p');
-        p.className = 'placeholder-text';
-
-        // iOS-specific placeholder text
-        if (isIOS()) {
-            p.innerHTML =
-                "iPhone oben an den NFC-Tag halten.<br>" +
-                "<small style='opacity: 0.8;'>(Scannen erfolgt automatisch im Hintergrund)</small>";
-        } else {
-            p.textContent = t('placeholderRead');
-        }
-
-        contactCard.appendChild(p);
-        if(readActions) readActions.classList.add('hidden');
-        // Hide iOS notice when no data is present
-        updateIosEditNotice();
-    }
-    function initCollapsibles() { document.querySelectorAll('.collapsible').forEach(el => makeCollapsible(el)) }
-
-    function checkNfcSupport() {
-        if ('NDEFReader' in window) {
-            setNfcBadge('idle');
-        } else {
-            if (isIOS()) {
-                if(tabsContainer) tabsContainer.classList.add('hidden');
-                if(copyToFormBtn) copyToFormBtn.classList.add('hidden');
-                setNfcBadge('idle');
-                if(nfcStatusBadge) nfcStatusBadge.disabled = true;
-            } else {
-                setNfcBadge('unsupported');
-                if(nfcFallback) nfcFallback.classList.remove('hidden');
-                if(nfcStatusBadge) nfcStatusBadge.disabled = true;
-            }
-
-            const writeTabLink = document.querySelector('.tab-link[data-tab="write-tab"]');
-            if (writeTabLink) {
-                writeTabLink.style.display = 'none';
-            }
-        }
-    }
-
-    function switchTab(tabId) {
-        abortNfcAction();
-        document.querySelectorAll('.tab-link').forEach(tab => tab.classList.remove('active'));
-        tabContents.forEach(content => content.classList.remove('active'));
-        const activeTabLink = document.querySelector(`.tab-link[data-tab="${tabId}"]`);
-        if(activeTabLink) activeTabLink.classList.add('active');
-        const activeTabContent = document.getElementById(tabId);
-        if(activeTabContent) activeTabContent.classList.add('active');
-
-        if (legalInfoContainer) {
-            legalInfoContainer.classList.toggle('hidden', tabId !== 'read-tab');
-        }
-
-        if ('NDEFReader' in window || isIOS()) {
-            setNfcBadge('idle');
-        }
-
-        if (tabId === 'write-tab') {
-            updatePayloadOnChange();
-            const writeFormContainer = document.getElementById('write-form-container');
-            if (writeFormContainer) {
-                writeFormContainer.classList.remove('expanded');
-                autoExpandToFitScreen(writeFormContainer);
-            }
-        } else if (tabId === 'read-tab') {
-            // The write tab disables the badge when the data is too large; reading must stay possible
-            if (nfcStatusBadge && 'NDEFReader' in window) nfcStatusBadge.disabled = false;
-            if (readResultContainer) {
-                if (appState.scannedDataObject) {
-                    readResultContainer.classList.remove('expanded');
-                    autoExpandToFitScreen(readResultContainer);
-                } else {
-                    readResultContainer.classList.add('expanded');
-                    readResultContainer.style.maxHeight = '';
-                }
-            }
-        }
-    }
-
-    function showMessage(text, type = 'info', duration = 4000) { if(!messageBanner) return; messageBanner.textContent = text; messageBanner.className = 'message-banner'; messageBanner.classList.add(type); messageBanner.classList.remove('hidden'); setTimeout(() => messageBanner.classList.add('hidden'), duration); addLogEntry(text, type); }
-
-    /**
-     * Shows or hides the iOS edit notice based on platform
-     * Only shows on iOS devices when contact data is displayed
-     */
-    function updateIosEditNotice() {
-        if (!iosEditNotice) return;
-
-        // Show notice only on iOS when read actions are visible
-        if (isIOS() && readActions && !readActions.classList.contains('hidden')) {
-            iosEditNotice.classList.remove('hidden');
-        } else {
-            iosEditNotice.classList.add('hidden');
-        }
-    }
-
-    function setNfcBadge(state, message = '') {
-        if(!nfcStatusBadge) return;
-        const writeTab = document.getElementById('write-tab');
-        const isWriteMode = writeTab?.classList.contains('active') || false;
-
-        if (isIOS()) {
-            // iOS-specific badge text
-            nfcStatusBadge.textContent = t('status.iosRead') || 'iPhone oben an Tag halten';
-            nfcStatusBadge.className = 'nfc-badge';
-            nfcStatusBadge.classList.add('info');
-
-            // Update placeholder text in contact card for iOS
-            const placeholder = contactCard?.querySelector('.placeholder-text');
-            if (placeholder && !appState.scannedDataObject) {
-                placeholder.innerHTML =
-                    "iPhone oben an den NFC-Tag halten.<br>" +
-                    "<small style='opacity: 0.8;'>(Scannen erfolgt automatisch im Hintergrund)</small>";
-            }
-            return;
-        }
-
-        const states = {
-            unsupported: [t('status.unsupported'), 'err'],
-            idle: [isWriteMode ? t('status.startWriting') : t('status.startReading'), 'info'],
-            scanning: [t('status.scanning'), 'info'],
-            writing: [t('status.writing'), 'info'],
-            success: [message || t('status.success'), 'ok'],
-            error: [message || t('status.error'), 'err'],
-            cooldown: [t('status.cooldown'), 'info']
-        };
-        const [text, className] = states[state] || states['idle'];
-        nfcStatusBadge.textContent = text;
-        nfcStatusBadge.className = 'nfc-badge';
-        nfcStatusBadge.classList.add(className);
-    }
-
-    function populateFormFromScan() {
-        if (isIOS()) {
-            showMessage(t('messages.noDataToCopy'), 'err');
-            return;
-        }
-
-        if (!appState.scannedDataObject) {
-            showMessage(t('messages.noDataToCopy'), 'err');
-            return;
-        }
-
-        if(form) form.reset();
-
-        for (const [key, value] of Object.entries(appState.scannedDataObject)) {
-            if(!form) continue;
-
-            try {
-                const input = form.elements[key];
-                if (!input) {
-                    console.warn(`[populateFormFromScan] Element not found for key: "${key}"`);
-                    continue;
-                }
-                input.value = value;
-            } catch (fieldError) {
-                console.error(`[populateFormFromScan] Error setting field "${key}":`, fieldError);
-                addLogEntry(`Fehler beim Setzen von Feld "${key}"`, 'err');
-            }
-        }
-
-        switchTab('write-tab');
-        showMessage(t('messages.copySuccess'), 'ok');
-    }
-
-    /**
-     * Shares or downloads a vCard file with improved compatibility
-     * Tries multiple MIME types and strategies for better iOS/Android support
-     * @param {Object} data - Contact data object
-     * @param {string} filenamePrefix - Prefix for the filename
-     */
-    async function shareOrDownloadVcf(data, filenamePrefix) {
-        // 1. Validation
-        if (!data || Object.keys(data).length === 0) {
-            showMessage(t('errors.noDataToSave') || 'Keine Daten vorhanden', 'err');
-            return;
-        }
-
-        // 2. Generate vCard string & blob
-        const vcardString = createVCardString(data);
-        const vcardByteSize = new TextEncoder().encode(vcardString).length;
-
-        // Generate clean filename
-        let filename = (filenamePrefix || 'kontakt').replace(/[^a-z0-9äöüß_\-]/gi, '_');
-        if (!filename.toLowerCase().endsWith('.vcf')) filename += '.vcf';
-
-        // Log size info
-        addLogEntry(`VCF-Vorbereitung: ${vcardByteSize} Bytes`, 'info');
-
-        // 3. Try Web Share API (sharing) - only available over HTTPS
-        if (navigator.share && navigator.canShare) {
-            try {
-                // Attempt 1: Standard 'text/vcard'
-                const file = new File([vcardString], filename, { type: 'text/vcard' });
-
-                // Check if we can share this file type
-                if (navigator.canShare({ files: [file] })) {
-                    addLogEntry('Versuche Share API (Standard text/vcard)...', 'info');
-                    console.log('[Share] Attempting standard text/vcard');
-
-                    try {
-                        await navigator.share({
-                            files: [file],
-                            title: 'Kontakt teilen'
-                        });
-                        showMessage(t('messages.saveSuccess') + ` (${vcardByteSize} Bytes)`, 'ok');
-                        addLogEntry('Erfolgreich geteilt (text/vcard)', 'ok');
-                        return; // Success!
-                    } catch (shareError) {
-                        // User cancelled - this is OK
-                        if (shareError.name === 'AbortError') {
-                            addLogEntry('Teilen abgebrochen', 'info');
-                            return;
-                        }
-                        console.warn('[Share] Standard share failed:', shareError);
-                    }
-                } else {
-                    console.log('[Share] Browser reports text/vcard not shareable');
-                }
-
-                // Attempt 2: Legacy 'text/x-vcard' (for older Android/Windows)
-                const fileLegacy = new File([vcardString], filename, { type: 'text/x-vcard' });
-                if (navigator.canShare({ files: [fileLegacy] })) {
-                    addLogEntry('Versuche Share API (Legacy text/x-vcard)...', 'info');
-                    console.log('[Share] Attempting legacy text/x-vcard');
-
-                    try {
-                        await navigator.share({
-                            files: [fileLegacy],
-                            title: 'Kontakt teilen'
-                        });
-                        showMessage(t('messages.saveSuccess') + ` (${vcardByteSize} Bytes)`, 'ok');
-                        addLogEntry('Erfolgreich geteilt (text/x-vcard)', 'ok');
-                        return; // Success!
-                    } catch (retryError) {
-                        // User cancelled - this is OK
-                        if (retryError.name === 'AbortError') {
-                            addLogEntry('Teilen abgebrochen', 'info');
-                            return;
-                        }
-                        console.warn('[Share] Legacy share also failed:', retryError);
-                    }
-                } else {
-                    console.log('[Share] Browser reports text/x-vcard not shareable');
-                }
-
-            } catch (error) {
-                console.warn('[Share] Web Share setup failed:', error);
-            }
-        } else {
-            // Debug info: Why doesn't sharing work?
-            if (window.location.protocol === 'http:') {
-                console.warn('[Share] Web Share API requires HTTPS');
-                addLogEntry('Teilen nicht möglich: Kein HTTPS', 'info');
-            } else {
-                console.log('[Share] Web Share API not available');
-            }
-        }
-
-        // 4. Fallback: Traditional download (when sharing fails or on Desktop)
-        addLogEntry('Nutze Download-Fallback', 'info');
-        const blob = new Blob([vcardString], { type: 'text/vcard;charset=utf-8' });
-        const url = BlobUrlManager.create(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => BlobUrlManager.revoke(url), CONFIG.URL_REVOKE_DELAY);
-
-        showMessage(t('messages.saveSuccess') + ` (${vcardByteSize} Bytes)`, 'ok');
-        addLogEntry('vCard als Download gespeichert', 'ok');
-    }
-
-    /**
-     * Shares a vCard file without download fallback
-     * Only attempts to share via Web Share API
-     * CRITICAL: navigator.share() must be called IMMEDIATELY to preserve user gesture
-     * @param {Object} data - Contact data object
-     * @param {string} filenamePrefix - Prefix for the filename
-     */
-    async function shareVcf(data, filenamePrefix) {
-        // 1. Quick validation
-        if (!data || Object.keys(data).length === 0) {
-            showMessage(t('errors.noDataToSave') || 'Keine Daten vorhanden', 'err');
-            return;
-        }
-
-        // 2. Prepare data SYNCHRONOUSLY (no async, no delays, no logging!)
-        const vcardString = createVCardString(data);
-        const vcardByteSize = new TextEncoder().encode(vcardString).length;
-        let filename = (filenamePrefix || 'kontakt').replace(/[^a-z0-9äöüß_\-]/gi, '_');
-        if (!filename.toLowerCase().endsWith('.vcf')) filename += '.vcf';
-
-        // 3. IMMEDIATELY call navigator.share() - NO code before this!
-        // This preserves the user gesture context
-        if (!navigator.share) {
-            showMessage(
-                'Teilen wird von diesem Browser nicht unterstützt. ' +
-                'Bitte öffnen Sie die Seite in Chrome.',
-                'err'
-            );
-            return;
-        }
-
-        // Create file and share IMMEDIATELY
-        const file = new File([vcardString], filename, { type: 'text/vcard' });
-
-        try {
-            // THIS MUST BE THE FIRST PRIVILEGED ACTION
-            await navigator.share({
-                files: [file],
-                title: 'Kontakt teilen'
-            });
-
-            // Success - logging AFTER share completes
-            showMessage(t('messages.saveSuccess') + ` (${vcardByteSize} Bytes)`, 'ok');
-            addLogEntry('vCard erfolgreich geteilt', 'ok');
-            return;
-        } catch (error) {
-            // User cancelled - exit silently
-            if (error.name === 'AbortError') {
-                addLogEntry('Teilen abgebrochen', 'info');
-                return;
-            }
-
-            // Log error (after failed attempt)
-            console.warn('[Share] Fehler:', error);
-            addLogEntry(`Teilen fehlgeschlagen: ${error.name}`, 'err');
-            showMessage(
-                'Das Teilen ist fehlgeschlagen. ' +
-                'Bitte versuchen Sie es erneut oder öffnen Sie die Seite in Chrome.',
-                'err'
-            );
-        }
-    }
-
-    /**
-     * Shares the form data as vCard (only sharing, no download)
-     */
-    async function shareFormAsVcf() {
-        const data = getFormData();
-        const fullName = [data.fn, data.ln].filter(Boolean).join(' ').trim();
-        const filenamePrefix = fullName || 'kontakt';
-
-        await shareVcf(data, filenamePrefix);
-    }
-
-    /**
-     * Shares the scanned data as vCard (only sharing, no download)
-     */
-    async function shareScannedDataAsVcf() {
-        if (!appState.scannedDataObject) {
-            showMessage(t('messages.noDataToSave') || 'Keine Daten zum Teilen vorhanden', 'err');
-            return;
-        }
-
-        const data = appState.scannedDataObject;
-        const fullName = [data.fn, data.ln].filter(Boolean).join(' ').trim();
-        const filenamePrefix = fullName || 'scan';
-
-        await shareVcf(data, filenamePrefix);
-    }
-
-    /**
-     * Downloads a vCard file with validation (no sharing)
-     * This function is for SAVE/DOWNLOAD actions, not sharing
-     * iOS: Navigates to data URL to trigger native contact import
-     * Android/Desktop: Classic download with blob URL
-     * @param {Object} data - Contact data object
-     * @param {string} filenamePrefix - Prefix for the filename
-     */
-    function downloadVcf(data, filenamePrefix) {
-        // 1. Validation
-        if (!data || Object.keys(data).length === 0) {
-            showMessage(t('errors.noDataToSave') || 'Keine Daten vorhanden', 'err');
-            addLogEntry('Download blockiert: Keine Daten', 'err');
-            return;
-        }
-
-        // Check if at least a name is provided
-        if (!data.fn && !data.ln) {
-            showMessage(t('errors.missingName') || 'Mindestens Vor- oder Nachname erforderlich', 'err');
-            addLogEntry('Download blockiert: Kein Name', 'err');
-            return;
-        }
-
-        // Validate email format if provided
-        if (data.email) {
-            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-            if (!emailRegex.test(data.email)) {
-                showMessage(t('errors.invalidEmail') || 'Ungültige E-Mail-Adresse', 'err');
-                addLogEntry('Download blockiert: Ungültige E-Mail', 'err');
-                return;
-            }
-        }
-
-        // Validate URL format if provided
-        if (data.url) {
-            try {
-                new URL(data.url);
-            } catch {
-                showMessage(t('errors.invalidUrl') || 'Ungültige URL', 'err');
-                addLogEntry('Download blockiert: Ungültige URL', 'err');
-                return;
-            }
-        }
-
-        // 2. Generate vCard content
-        const vcardString = createVCardString(data);
-        const vcardByteSize = new TextEncoder().encode(vcardString).length;
-
-        // Enforce payload size limits
-        if (vcardByteSize > CONFIG.MAX_VCF_SIZE) {
-            const errorMsg = `vCard zu groß (${vcardByteSize} Bytes). Maximum: ${CONFIG.MAX_VCF_SIZE} Bytes. Bitte Daten kürzen.`;
-            showMessage(errorMsg, 'err', 6000);
-            addLogEntry(`Download blockiert: ${vcardByteSize} Bytes > ${CONFIG.MAX_VCF_SIZE} Bytes`, 'err');
-            return;
-        }
-
-        // 3. Generate filename (only relevant for Android/Desktop)
-        let filename = (filenamePrefix || 'kontakt').replace(/[^a-z0-9äöüß_\-]/gi, '_');
-        if (!filename.toLowerCase().endsWith('.vcf')) filename += '.vcf';
-
-        // 4. iOS: Navigate to vCard resource (no download, direct import)
-        if (isIOS()) {
-            // Create data URL for vCard
-            const dataUrl = 'data:text/vcard;charset=utf-8,' + encodeURIComponent(vcardString);
-
-            // Navigate to the vCard - iOS Safari will recognize it and offer to import
-            window.location.href = dataUrl;
-
-            // Log success
-            addLogEntry('iOS: vCard-Import gestartet', 'info');
-            showMessage('vCard wird geöffnet. Tippen Sie auf "Erstellen" um den Kontakt zu speichern.', 'ok', 6000);
-            return;
-        }
-
-        // 5. Android/Desktop: Classic download with blob
-        const blob = new Blob([vcardString], { type: 'text/vcard;charset=utf-8' });
-        const url = BlobUrlManager.create(blob);
-
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-
-        // Cleanup
-        setTimeout(() => {
-            BlobUrlManager.revoke(url);
-        }, 1000);
-
-        showMessage(t('messages.saveSuccess') + ` (${vcardByteSize} Bytes)`, 'ok');
-        addLogEntry(`vCard als Download gespeichert: ${filename}`, 'ok');
-    }
-
-    /**
-     * Downloads the form data as vCard (only download, no sharing)
-     */
-    function downloadFormAsVcf() {
-        const data = getFormData();
-        const fullName = [data.fn, data.ln].filter(Boolean).join(' ').trim();
-        const filenamePrefix = fullName || 'kontakt';
-
-        downloadVcf(data, filenamePrefix);
-    }
-
-    // Alias for backwards compatibility
-    const saveFormAsVcf = downloadFormAsVcf;
-
-    function loadVcfIntoForm(event) {
-        const file = event.target.files[0];
-        if (!file) return;
-
-        // Strict VCF file validation
-        const fileName = file.name.toLowerCase();
-        const validExtensions = ['.vcf', '.vcard'];
-        const validMimeTypes = ['text/vcard', 'text/x-vcard'];
-
-        const hasValidExtension = validExtensions.some(ext => fileName.endsWith(ext));
-        const hasValidMimeType = validMimeTypes.includes(file.type);
-
-        if (!hasValidExtension && !hasValidMimeType) {
-            showMessage(t('errors.invalidFileType'), 'err');
-            if (event.target) event.target.value = null;
-            return;
-        }
-
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            try {
-                const vcfContent = e.target.result;
-                const data = parseVCard(vcfContent);
-                appState.scannedDataObject = data;
-                populateFormFromScan();
-                showMessage(t('messages.loadSuccess'), 'ok')
-            } catch (error) {
-                const userMessage = 'Die vCard-Datei konnte nicht gelesen werden.';
-                ErrorHandler.handle(new Error(userMessage), 'LoadVCF');
-            } finally {
-                if (event.target) event.target.value = null
+                showMessage('Auf dieser Karte wurden keine Kontaktdaten gefunden.', 'err');
+            } catch (err) {
+                showMessage(err.message || 'NFC-Karte konnte nicht gelesen werden.', 'err');
             }
         };
-        reader.readAsText(file)
-    }
-
-    function autoExpandToFitScreen(elementToExpand) {
-        if (!elementToExpand) return;
-
-        const container = document.querySelector('.container');
-        if (!headerElement || !legalInfoContainer || !container) return;
-
-        const headerHeight = headerElement.offsetHeight;
-        const tabsHeight = (tabsContainer && !tabsContainer.classList.contains('hidden')) ? tabsContainer.offsetHeight : 0;
-
-        const containerStyle = window.getComputedStyle(container);
-        const containerPadding = parseFloat(containerStyle.paddingTop) + parseFloat(containerStyle.paddingBottom);
-
-        const otherElementsHeight = headerHeight + tabsHeight + containerPadding;
-
-        const viewportHeight = window.innerHeight;
-        const availableHeight = viewportHeight - otherElementsHeight - CONFIG.SAFETY_BUFFER_PX;
-
-        const titleElement = elementToExpand.querySelector('h2');
-        const minRequiredHeight = titleElement ? titleElement.offsetHeight + 60 : 100;
-
-        const targetHeight = Math.max(availableHeight, minRequiredHeight);
-
-        elementToExpand.dataset.autoHeight = `${targetHeight}px`;
-        elementToExpand.style.maxHeight = `${targetHeight}px`;
-    }
-
-    function makeCollapsible(el) {
-        if (!el || el.dataset.collapsibleApplied) return;
-        el.dataset.collapsibleApplied = 'true';
-
-        const toggle = () => {
-            const isFullyExpanded = el.classList.contains('expanded');
-
-            if (isFullyExpanded) {
-                el.classList.remove('expanded');
-                if (el.dataset.autoHeight) {
-                    el.style.maxHeight = el.dataset.autoHeight;
-                } else {
-                    el.style.maxHeight = '';
-                }
-            } else {
-                el.style.maxHeight = '';
-                el.classList.add('expanded');
-            }
+        ndef.onreadingerror = () => {
+            setBanner('read-nfc-banner', 'Lesefehler – bitte Karte noch einmal ruhig anlegen.', 'err');
         };
-
-        const overlay = el.querySelector('.collapsible-overlay');
-        if (overlay) {
-            overlay.addEventListener('click', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                el.style.maxHeight = '';
-                el.classList.add('expanded');
-            });
+    } catch (err) {
+        state.isNfcBusy = false;
+        if (err.name !== 'AbortError') {
+            setBanner('read-nfc-banner', 'NFC-Lesen nicht gestartet – bitte Berechtigung prüfen.', 'err');
         }
+    }
+}
 
-        el.addEventListener('click', (e) => {
-            const interactiveTags = ['input', 'select', 'textarea', 'button', 'label', 'summary', 'details', 'a'];
-            if (interactiveTags.includes(e.target.tagName.toLowerCase()) || e.target.closest('.collapsible-overlay')) {
-                return;
-            }
-            toggle();
+// ---------- Der Weg ----------
+function setWegStep(step) {
+    const clamped = Math.max(0, Math.min(4, step));
+    state.wegStep = clamped;
+    document.querySelectorAll('.weg-knoten').forEach((n) => {
+        n.classList.toggle('ist-aktiv', Number(n.dataset.step) === clamped);
+    });
+    document.querySelectorAll('.weg-station').forEach((n) => {
+        n.classList.toggle('ist-aktiv', Number(n.dataset.step) === clamped);
+    });
+    const fox = $('weg-fuchs-gruppe');
+    if (fox) {
+        const pos = WEG_COORDS[clamped];
+        fox.setAttribute('transform', `translate(${pos.x}, ${pos.y})`);
+    }
+    const label = $('weg-step-label');
+    if (label) label.textContent = `Schritt ${clamped + 1} / 5`;
+    const nextBtn = $('weg-next-btn');
+    if (nextBtn) nextBtn.textContent = clamped === 4 ? 'Von vorn ↺' : 'Weiter →';
+}
+
+// ---------- Event Wiring ----------
+function wireEvents() {
+    $('fox-theme-trigger')?.addEventListener('click', toggleTheme);
+    $('theme-toggle-btn')?.addEventListener('click', toggleTheme);
+
+    document.querySelectorAll('.tab-link').forEach((btn) => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    $('open-weg-btn')?.addEventListener('click', () => switchTab('weg-tab'));
+    $('weg-next-btn')?.addEventListener('click', () => {
+        setWegStep(state.wegStep === 4 ? 0 : state.wegStep + 1);
+    });
+    $('weg-start-btn')?.addEventListener('click', () => switchTab('my-card-tab'));
+    document.querySelectorAll('.weg-station, .weg-knoten').forEach((el) => {
+        el.addEventListener('click', () => setWegStep(Number(el.dataset.step)));
+    });
+
+    // Meine Karte
+    const form = $('nfc-write-form');
+    const onFormChange = () => {
+        saveOwnCard(getFormData());
+        refreshMyCardUI();
+    };
+    form?.addEventListener('input', onFormChange);
+    form?.addEventListener('change', onFormChange);
+
+    document.querySelectorAll('input[name="nfcFormat"]').forEach((radio) => {
+        radio.addEventListener('change', () => {
+            safeStorageSet(STORAGE_KEYS.FORMAT, getNfcFormat());
+            refreshMyCardUI();
         });
-    }
+    });
 
-    // --- Contact Picker API Functions ---
-    /**
-     * Checks if Contact Picker API is supported and shows/hides import button
-     */
-    function checkContactPickerSupport() {
-        if ('contacts' in navigator && 'ContactsManager' in window) {
-            if (importContactBtn) {
-                importContactBtn.classList.remove('hidden');
-            }
-        }
-    }
-
-    /**
-     * Imports contact data from native device contacts using Contact Picker API
-     */
-    async function importFromContacts() {
-        if (!('contacts' in navigator)) {
-            showMessage(t('errors.contactPickerNotSupported'), 'err');
+    $('write-nfc-btn')?.addEventListener('click', writeNfcCard);
+    $('toggle-qr-btn')?.addEventListener('click', () => {
+        const data = getFormData();
+        const errors = validateCard(data);
+        if (errors.length > 0) {
+            showMessage(errors[0], 'err');
+            const details = $('card-editor-details');
+            if (details) details.open = true;
             return;
         }
+        const panel = $('my-qr-panel');
+        if (!panel) return;
+        const willOpen = panel.classList.contains('hidden');
+        panel.classList.toggle('hidden', !willOpen);
+        $('toggle-qr-btn').textContent = willOpen ? '🔳 QR-Code verbergen' : '🔳 QR-Code zeigen';
+        if (willOpen) renderQrIntoMount(generateContactUrl(data));
+    });
 
-        try {
-            const props = ['name', 'email', 'tel', 'address'];
-            const opts = { multiple: false };
+    $('save-vcf-btn')?.addEventListener('click', () => downloadVcf(getFormData()));
+    $('share-vcf-btn')?.addEventListener('click', () => shareVcf(getFormData()));
+    $('import-contact-btn')?.addEventListener('click', importFromContacts);
+    $('load-vcf-input')?.addEventListener('change', (e) => handleVcfFileInput(e, 'own'));
+    $('load-vcf-receive-input')?.addEventListener('change', (e) => handleVcfFileInput(e, 'receive'));
 
-            const contacts = await navigator.contacts.select(props, opts);
+    $('clear-form-btn')?.addEventListener('click', () => {
+        setFormData({}, true);
+        const panel = $('my-qr-panel');
+        panel?.classList.add('hidden');
+        const btn = $('toggle-qr-btn');
+        if (btn) btn.textContent = '🔳 QR-Code zeigen';
+        const details = $('card-editor-details');
+        if (details) details.open = true;
+        showMessage('Eigene Karte lokal gelöscht.', 'info', 2600);
+    });
 
-            if (contacts && contacts.length > 0) {
-                const contact = contacts[0];
-                const data = {};
+    // Empfangen
+    $('scan-nfc-btn')?.addEventListener('click', scanNfcCard);
+    $('save-scanned-btn')?.addEventListener('click', () => {
+        if (state.receivedData) downloadVcf(state.receivedData);
+    });
+    $('share-scanned-btn')?.addEventListener('click', () => {
+        if (state.receivedData) shareVcf(state.receivedData);
+    });
+    $('copy-to-form-btn')?.addEventListener('click', () => {
+        if (!state.receivedData) return;
+        setFormData(state.receivedData, true);
+        const details = $('card-editor-details');
+        if (details) details.open = false;
+        switchTab('my-card-tab');
+        showMessage('Als eigene Vorlage übernommen & lokal gespeichert.', 'ok');
+    });
 
-                // Map name
-                if (contact.name && contact.name.length > 0) {
-                    const nameParts = contact.name[0].split(' ');
-                    if (nameParts.length >= 2) {
-                        data.fn = nameParts[0];
-                        data.ln = nameParts.slice(1).join(' ');
-                    } else {
-                        data.fn = contact.name[0];
-                    }
-                }
-
-                // Map email
-                if (contact.email && contact.email.length > 0) {
-                    data.email = contact.email[0];
-                }
-
-                // Map phone numbers (try to distinguish mobile vs work)
-                if (contact.tel && contact.tel.length > 0) {
-                    // First number goes to mobile by default
-                    data.tel = contact.tel[0];
-                    // If there's a second number, use it for work phone
-                    if (contact.tel.length > 1) {
-                        data.telWork = contact.tel[1];
-                    }
-                }
-
-                // Map address
-                if (contact.address && contact.address.length > 0) {
-                    const addr = contact.address[0];
-                    if (typeof addr === 'object') {
-                        data.street = addr.addressLine?.[0] || '';
-                        data.city = addr.city || '';
-                        data.zip = addr.postalCode || '';
-                        data.country = addr.country || '';
-                    }
-                }
-
-                // Populate form with imported data
-                appState.scannedDataObject = data;
-                populateFormFromScan();
-                showMessage(t('messages.importSuccess'), 'ok');
-            }
-        } catch (error) {
-            if (error.name !== 'AbortError') {
-                ErrorHandler.handle(error, 'ContactImport');
-            }
-        }
-    }
-
-    /**
-     * Saves the currently scanned data as a VCF file
-     * Uses platform-specific strategy (iOS: share, Android: download)
-     */
-    /**
-     * Downloads the scanned data as vCard (only download, no sharing)
-     */
-    function downloadScannedDataAsVcf() {
-        if (!appState.scannedDataObject) {
-            showMessage(t('messages.noDataToSave') || 'Keine Daten zum Speichern vorhanden', 'err');
-            addLogEntry('Download blockiert: Keine gescannten Daten', 'err');
+    // Updates / Cache
+    $('check-for-update-btn')?.addEventListener('click', async () => {
+        if (!('serviceWorker' in navigator)) {
+            showMessage('Keine Updates verfügbar.', 'info');
             return;
         }
-
-        const data = appState.scannedDataObject;
-        const fullName = [data.fn, data.ln].filter(Boolean).join(' ').trim();
-        const filenamePrefix = fullName || 'scan';
-
-        downloadVcf(data, filenamePrefix);
-    }
-
-    // Alias for backwards compatibility
-    const saveScannedDataAsVcf = downloadScannedDataAsVcf;
-
-    /**
-     * Shows the PWA installation prompt
-     */
-    async function showInstallPrompt() {
-        if (!appState.deferredPrompt) {
-            console.log('[App] Install prompt not available');
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (!reg) {
+            showMessage('Aktuelle Version geladen.', 'ok');
             return;
         }
+        const updated = await reg.update();
+        if (updated.waiting) $('update-banner')?.classList.remove('hidden');
+        else showMessage('Du nutzt bereits die neueste Version.', 'ok');
+    });
 
-        try {
-            // Show the install prompt
-            appState.deferredPrompt.prompt();
+    $('clear-cache-btn')?.addEventListener('click', async () => {
+        if (!confirm('Zwischengespeicherte App-Dateien leeren? Deine eigene Karte bleibt lokal erhalten.')) return;
+        if ('caches' in window) {
+            const keys = await caches.keys();
+            await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+        if ('serviceWorker' in navigator) {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            await Promise.all(regs.map((r) => r.unregister()));
+        }
+        window.location.reload();
+    });
 
-            // Wait for the user to respond to the prompt
-            const choiceResult = await appState.deferredPrompt.userChoice;
+    $('reload-button')?.addEventListener('click', async () => {
+        const reg = await navigator.serviceWorker?.getRegistration();
+        reg?.waiting?.postMessage({ type: 'SKIP_WAITING' });
+    });
 
-            if (choiceResult.outcome === 'accepted') {
-                console.log('[App] User accepted the install prompt');
-                showMessage(t('messages.installAccepted') || 'Installation wird vorbereitet...', 'ok');
-            } else {
-                console.log('[App] User dismissed the install prompt');
-            }
+    // Install Prompt
+    window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        state.deferredPrompt = e;
+        $('install-btn')?.classList.remove('hidden');
+    });
+    $('install-btn')?.addEventListener('click', async () => {
+        if (!state.deferredPrompt) return;
+        state.deferredPrompt.prompt();
+        await state.deferredPrompt.userChoice;
+        state.deferredPrompt = null;
+        $('install-btn')?.classList.add('hidden');
+    });
+    window.addEventListener('appinstalled', () => {
+        $('install-btn')?.classList.add('hidden');
+        showMessage('KontaktFuchs wurde installiert!', 'ok');
+    });
 
-            // Hide install button after prompt
-            if (installBtn) {
-                installBtn.classList.add('hidden');
-            }
+    window.addEventListener('hashchange', checkUrlForContact);
+}
 
-            // Clear the deferredPrompt since it can only be used once
-            appState.deferredPrompt = null;
-        } catch (error) {
-            console.error('[App] Error showing install prompt:', error);
+// ---------- Service Worker ----------
+function registerServiceWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+        return;
+    }
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js', { scope: './' })
+            .then((reg) => {
+                reg.addEventListener('updatefound', () => {
+                    const nw = reg.installing;
+                    nw?.addEventListener('statechange', () => {
+                        if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+                            $('update-banner')?.classList.remove('hidden');
+                        }
+                    });
+                });
+            })
+            .catch(() => { /* offline or unsupported */ });
+
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+            window.location.reload();
+        });
+    });
+}
+
+// ---------- Bootstrap ----------
+async function init() {
+    await loadTranslations();
+    applyTranslations();
+
+    const savedTheme = safeStorageGet(STORAGE_KEYS.THEME);
+    applyTheme(savedTheme === 'night' ? 'night' : 'pastel', false);
+    restoreNfcFormat();
+
+    if ('contacts' in navigator && 'ContactsManager' in window) {
+        $('import-contact-btn')?.classList.remove('hidden');
+    }
+    if ('NDEFReader' in window) {
+        $('scan-nfc-btn')?.classList.remove('hidden');
+    } else if (isIOS()) {
+        const hint = $('receive-hint-text');
+        if (hint) {
+            hint.textContent = 'Halte eine KontaktFuchs-NFC-Karte oben an dein iPhone – Safari öffnet sie automatisch ohne geöffnete App.';
         }
     }
-});
 
+    const savedCard = loadOwnCard();
+    if (savedCard && Object.keys(savedCard).length > 0) {
+        setFormData(savedCard, false);
+        const details = $('card-editor-details');
+        if (details) details.open = false;
+    } else {
+        refreshMyCardUI();
+    }
 
+    wireEvents();
+    registerServiceWorker();
+    maybeTiltFoxOnce();
+    setWegStep(0);
+
+    const openedFromLink = checkUrlForContact();
+    if (!openedFromLink) {
+        switchTab('my-card-tab');
+        if ((!savedCard || Object.keys(savedCard).length === 0) && safeStorageGet(STORAGE_KEYS.WEG_SEEN) !== '1') {
+            $('intro-tip')?.classList.remove('hidden');
+        }
+    }
+}
+
+document.addEventListener('DOMContentLoaded', init);
