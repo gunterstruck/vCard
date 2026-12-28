@@ -13,9 +13,9 @@
     <link rel="manifest" href="./manifest.webmanifest">
     <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
     <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
-    <link rel="stylesheet" href="./assets/style.css?v=43">
-    <link rel="stylesheet" href="./assets/fuchs-himmel.css?v=43">
-    <script src="./assets/theme-bootstrap.js?v=43"></script>
+    <link rel="stylesheet" href="./assets/style.css?v=44">
+    <link rel="stylesheet" href="./assets/fuchs-himmel.css?v=44">
+    <script src="./assets/theme-bootstrap.js?v=44"></script>
 </head>
 <body>
     <header class="kopf">
@@ -62,6 +62,35 @@
                     <span data-i18n="lesenText">Fremde Karte übernehmen oder die eigene prüfen.</span>
                 </span>
             </button>
+            <button class="text-knopf mitte" type="button" data-geh="aufkleber" data-i18n="aufkleberLink">Aufkleber für die Rückseite drucken</button>
+        </section>
+
+        <!-- Aufkleber für die Rückseite: erklären, zeigen, drucken -->
+        <section id="ansicht-aufkleber" class="ansicht daten" hidden>
+            <h1 data-i18n="aufkleberTitel">Die Rückseite deiner Karte</h1>
+            <p data-i18n="aufkleberText">Vorne anhalten, hinten scannen: Die NFC-Karte öffnet den Kontakt. Der QR-Code auf dem Aufkleber öffnet KontaktFuchs.</p>
+            <img id="aufkleber-bild" class="aufkleber-bild" alt="" width="800" height="500">
+            <h2 data-i18n="aufkleberWozu">Wozu das gut ist</h2>
+            <ul class="gruende">
+                <li data-i18n="aufkleberGrund1">Du verschenkst eine Karte: Ändert sich die Telefonnummer, kann der Beschenkte die Karte selbst neu beschreiben.</li>
+                <li data-i18n="aufkleberGrund2">Wer deine Karte bekommt, kann sich eine eigene machen.</li>
+                <li data-i18n="aufkleberGrund3">Ein Aufkleber passt für alle Karten. Er enthält keine Kontaktdaten und veraltet nicht.</li>
+            </ul>
+            <p class="leise" data-i18n="aufkleberDruck">Zehn Aufkleber auf einem A4-Blatt, je 8 × 5 cm. Beim Drucken „A4“ und „100 %“ wählen, dann an der Linie ausschneiden. Keine Metallfolie verwenden, sie stört NFC.</p>
+            <button id="aufkleber-speichern" class="neben" type="button" data-i18n="aufkleberSpeichern">Als Bild speichern</button>
+            <div class="leiste"><button id="aufkleber-drucken" class="haupt" type="button" data-i18n="aufkleberDrucken">Druckbogen drucken</button></div>
+        </section>
+
+        <!-- Ziel des gedruckten QR-Codes. Die Adresse #karte steht auf Aufklebern und darf sich nie ändern. -->
+        <section id="ansicht-karte" class="ansicht kontakt" hidden>
+            <div class="kontakt-gross">
+                <img class="karte-fuchs" src="./assets/icon.svg" alt="" width="104" height="104">
+                <h1 data-i18n="karteTitel">Du hast eine KontaktFuchs-Karte</h1>
+                <p data-i18n="karteText2">Hat sich etwas geändert? Lies deine Karte ein, passe die Daten an und beschreibe sie neu.</p>
+            </div>
+            <button id="karte-aendern" class="haupt haupt-gross" type="button" data-i18n="karteAendern">Daten auf der Karte ändern</button>
+            <button class="neben" type="button" data-geh="weg" data-i18n="karteNeu">Eigene Karte machen</button>
+            <p id="karte-ohne-nfc" class="leise mitte" data-i18n="karteOhneNfc" hidden>Karten neu beschreiben geht nur mit Chrome auf Android.</p>
         </section>
 
         <!-- Der Weg -->
@@ -174,8 +203,9 @@
             <div id="blatt-knoepfe" class="blatt-knoepfe"></div>
         </div>
     </dialog>
+    <div id="druckbogen" class="druckbogen" aria-hidden="true"></div>
     <div id="meldung" class="meldung" role="status" hidden></div>
-    <script src="./assets/fuchs-himmel.js?v=43" defer></script>
-    <script type="module" src="./assets/app.js?v=43"></script>
+    <script src="./assets/fuchs-himmel.js?v=44" defer></script>
+    <script type="module" src="./assets/app.js?v=44"></script>
 </body>
 </html>

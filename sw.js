@@ -1,9 +1,9 @@
 /**
  * Service Worker – KontaktFuchs (Offline-fähig, CSP-freundlich)
  */
-const CORE_CACHE_NAME = 'kontaktfuchs-core-v43';
+const CORE_CACHE_NAME = 'kontaktfuchs-core-v44';
 
-const V = '?v=43';
+const V = '?v=44';
 const CORE_ASSETS = [
     './',
     './index.html',
@@ -18,6 +18,7 @@ const CORE_ASSETS = [
     './assets/theme-bootstrap.js' + V,
     './assets/qrcode.js' + V,
     './assets/karte.js' + V,
+    './assets/aufkleber.js' + V,
     './assets/app.js' + V,
     './assets/icon.svg',
     './assets/icon-192.png',

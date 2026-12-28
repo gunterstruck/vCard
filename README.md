@@ -11,6 +11,7 @@ Teil der [Fuchs-Familie](https://gunterstruck.github.io/) von Dipl.-Ing. Günter
 - **NFC-Karten beschreiben (Chrome auf Android):** Jede Karte trägt zwei Datensätze: zuerst die Visitenkarte (`text/vcard`, Android öffnet die Kontakte), dann den Link `#d=` (iPhone öffnet die Auswahlseite). Passt mit den wichtigsten Angaben auf `NTAG215` (492 Bytes), mit allen auf `NTAG216` (868 Bytes). Nach dem Schreiben prüft KontaktFuchs die Karte.
 - **Offline-QR-Code:** Enthält die Visitenkarte selbst, lokal erzeugt, ohne Internet.
 - **Auswahl beim Gegenüber:** „Kontakt speichern“ oder „Selbst Karten beschreiben“.
+- **Aufkleber für die Rückseite:** Druckbogen mit QR-Code zu KontaktFuchs (`#karte`), damit Beschenkte ihre Karte selbst ändern können. Diese Adresse ist gedruckt und darf sich nie ändern.
 - **Karte lesen:** Sagt klar, was auf einer Karte steht: Kontakt, leer, anderer Link oder etwas anderes.
 - **Der Weg:** fünf Stationen entlang einer geschwungenen Linie, danach die Hauptseite mit drei Karten.
 - **Hell und dunkel** im Aurora-Stil mit Fuchs-Himmel (Luftballons bei Tag, Sterne bei Nacht), vier Sprachen (DE, EN, ES, FR).

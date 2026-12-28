@@ -1,11 +1,12 @@
 /**
  * KontaktFuchs – Oberfläche. Alles läuft auf dem Gerät: kein Konto, kein Server, strenge CSP.
  */
-import { qrErzeugen, qrAlsSvg } from './qrcode.js?v=43';
+import { qrErzeugen, qrAlsSvg } from './qrcode.js?v=44';
+import { AUFKLEBER, aufkleberSvg } from './aufkleber.js?v=44';
 import {
     BASIS_URL, GRENZEN, bereinigen, fehlerInKarte, gleicheKarte, istWebadresse,
     karteBeschreiben, karteErkennen, linkErzeugen, linkLesen, nfcNachricht, vcardErzeugen, vcardLesen,
-} from './karte.js?v=43';
+} from './karte.js?v=44';
 
 const SPEICHER = {
     karte: 'kontaktfuchs-eigene-karte',
@@ -74,7 +75,7 @@ async function spracheLaden() {
     const sprache = ['de', 'en', 'es', 'fr'].includes(wunsch) ? wunsch : 'en';
     for (const l of [sprache, 'de']) {
         try {
-            const antwort = await fetch(`./lang/${l}.json?v=43`);
+            const antwort = await fetch(`./lang/${l}.json?v=44`);
             if (!antwort.ok) continue;
             texte = await antwort.json();
             document.documentElement.lang = l;
@@ -103,7 +104,7 @@ function farbeWechseln() {
 }
 
 // ---------- Ansichten ----------
-const ANSICHTEN = ['start', 'weg', 'daten', 'kontakt'];
+const ANSICHTEN = ['start', 'weg', 'daten', 'kontakt', 'aufkleber', 'karte'];
 
 function zeigen(name) {
     blattSchliessen();
@@ -114,6 +115,7 @@ function zeigen(name) {
     window.scrollTo(0, 0);
     if (name === 'start') startZeigen();
     if (name === 'daten') { formularFuellen(); chipZeigen(); }
+    if (name === 'aufkleber') aufkleberZeigen();
     if (name === 'weg') {
         merken(SPEICHER.weg, '1');
         $('weg-los').textContent = hatKarte() ? t('wegZurueck') : t('wegLos');
@@ -143,7 +145,7 @@ function ausAdresse() {
     }
     const name = location.hash.slice(1);
     if (name === 'kontakt' && empfangen) zeigen('kontakt');
-    else if (name === 'weg' || name === 'daten') zeigen(name);
+    else if (['weg', 'daten', 'aufkleber', 'karte'].includes(name)) zeigen(name);
     else zeigen(!hatKarte() && erinnern(SPEICHER.weg) !== '1' ? 'weg' : 'start');
 }
 
@@ -440,7 +442,10 @@ async function kartePruefen() {
         nfcBeenden();
         if (passt) {
             brummen();
-            blattZeigen({ titel: 'geprueft', text: t('geprueftText'), bild: bildZeichen('✓') });
+            blattZeigen({
+                titel: 'geprueft', text: t('geprueftText'), bild: bildZeichen('✓'),
+                knoepfe: [['aufkleberLink', () => gehe('aufkleber')]],
+            });
         } else {
             blattZeigen({
                 titel: 'falsch', text: `${t('falschText')} (${karteBeschreiben(e.message.records)})`,
@@ -455,7 +460,9 @@ async function kartePruefen() {
     }
 }
 
-async function karteLesen() {
+/** Mit „uebernehmen“ landen die gelesenen Daten gleich im eigenen Formular. */
+async function karteLesen(uebernehmen = false) {
+    const nochmal = () => karteLesen(uebernehmen);
     if (!hatNfc) {
         blattZeigen({
             titel: 'ohneLesen', text: t(istIOS ? 'ohneLesenIos' : 'ohneLesenText'), bild: bildWellen(),
@@ -464,7 +471,7 @@ async function karteLesen() {
         if (!istIOS) $('blatt-titel').textContent = t('ohneSchreiben');
         return;
     }
-    const lauf = nfcStarten(LESE_ZEIT, keineKarte(karteLesen));
+    const lauf = nfcStarten(LESE_ZEIT, keineKarte(nochmal));
     blattZeigen({ titel: 'haltenTitel', text: t('haltenLesen'), bild: bildWellen(true), ende: 'abbrechen' });
     const leser = new window.NDEFReader();
     const beginn = Date.now();
@@ -480,15 +487,18 @@ async function karteLesen() {
         if (fund.art === 'leer' && nochAlt()) return;
         nfcBeenden();
         brummen();
-        fundZeigen(fund);
+        if (uebernehmen && fund.art === 'kontakt') {
+            blattSchliessen();
+            eigeneUebernehmen(fund.daten, 'uebernommen');
+        } else fundZeigen(fund);
     };
     leser.onreadingerror = () => {
-        if (nfcLauf === lauf && !nochAlt()) nfcFehler(null, karteLesen, 'leseFehler');
+        if (nfcLauf === lauf && !nochAlt()) nfcFehler(null, nochmal, 'leseFehler');
     };
     try {
         await leser.scan({ signal: lauf.signal });
     } catch (fehler) {
-        if (nfcLauf === lauf) nfcFehler(fehler, karteLesen, 'leseFehler');
+        if (nfcLauf === lauf) nfcFehler(fehler, nochmal, 'leseFehler');
     }
 }
 
@@ -534,11 +544,11 @@ async function dateiGewaehlt(e) {
         e.target.value = '';
     }
 }
-function eigeneUebernehmen(daten) {
+function eigeneUebernehmen(daten, text = 'gespeichert') {
     if (!darfErsetzen(daten)) return false;
     karteSetzen(daten);
     gehe('daten');
-    melden(t('gespeichert'));
+    melden(t(text));
     return true;
 }
 
@@ -555,6 +565,54 @@ async function ausKontakten() {
     } catch (fehler) {
         if (fehler.name !== 'AbortError') melden(t('errKontakte'));
     }
+}
+
+// ---------- Aufkleber für die Rückseite ----------
+let aufkleberBild = null;
+async function aufkleberLaden() {
+    const fuchs = await (await fetch('./assets/icon.svg')).text();
+    const svg = aufkleberSvg({ fuchs, spruch: t('aufkleberSpruch'), klein: t('aufkleberKlein') });
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+async function aufkleberZeigen() {
+    try {
+        aufkleberBild ||= await aufkleberLaden();
+    } catch {
+        melden(t('aufkleberFehler'));
+        return;
+    }
+    $('aufkleber-bild').src = aufkleberBild;
+    $('aufkleber-bild').alt = `KontaktFuchs: ${t('aufkleberSpruch')}`;
+    if ($('druckbogen').childElementCount) return;
+    $('druckbogen').append(...Array.from({ length: AUFKLEBER.proBogen }, () => {
+        const bild = neu('img');
+        bild.src = aufkleberBild;
+        bild.alt = '';
+        return bild;
+    }));
+}
+async function aufkleberDrucken() {
+    await aufkleberZeigen();
+    if (!aufkleberBild) return;
+    await Promise.all([...$('druckbogen').children].map((b) => b.decode().catch(() => {})));
+    window.print();
+}
+async function aufkleberSpeichern() {
+    await aufkleberZeigen();
+    if (!aufkleberBild) return;
+    const bild = new Image();
+    bild.src = aufkleberBild;
+    await bild.decode();
+    const flaeche = neu('canvas');
+    flaeche.width = AUFKLEBER.breite * 2;
+    flaeche.height = AUFKLEBER.hoehe * 2;
+    flaeche.getContext('2d').drawImage(bild, 0, 0, flaeche.width, flaeche.height);
+    const link = neu('a');
+    link.href = flaeche.toDataURL('image/png');
+    link.download = 'KontaktFuchs-Aufkleber.png';
+    document.body.append(link);
+    link.click();
+    link.remove();
 }
 
 // ---------- Der Weg ----------
@@ -627,7 +685,10 @@ function verdrahten() {
     klick('farbe-knopf', farbeWechseln);
     klick('schreiben-knopf', karteSchreiben);
     klick('qr-knopf', qrZeigen);
-    klick('lesen-knopf', karteLesen);
+    klick('lesen-knopf', () => karteLesen());
+    klick('karte-aendern', () => karteLesen(true));
+    klick('aufkleber-drucken', aufkleberDrucken);
+    klick('aufkleber-speichern', aufkleberSpeichern);
     klick('weg-los', () => gehe(hatKarte() ? 'start' : 'daten'));
 
     $('karte-form').addEventListener('input', formularLesen);
@@ -706,6 +767,7 @@ async function los() {
     farbeZeigen();
     $('adressbuch-knopf').hidden = !('contacts' in navigator && 'ContactsManager' in window);
     $('karte-teilen').hidden = !kannTeilen();
+    $('karte-ohne-nfc').hidden = hatNfc;
     $('installieren-ios').hidden = !istIOS || navigator.standalone === true;
     verdrahten();
     ausAdresse();
