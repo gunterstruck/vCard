@@ -10,22 +10,23 @@ body {
 .offline-container {
     max-width: 500px;
     padding: 2rem;
-    background: var(--surface-color);
+    background: var(--flaeche);
     border-radius: 20px;
     box-shadow: 0 8px 32px rgba(0,0,0,0.1);
 }
 
 .offline-container h1 {
-    color: var(--primary-color);
+    color: var(--akzent);
     margin-bottom: 1rem;
 }
 
 .offline-container p {
     margin-bottom: 2rem;
-    color: var(--light-text-color);
+    color: var(--leise);
 }
 
-.offline-container .btn {
+.offline-container .haupt {
     display: inline-block;
     width: auto;
+    text-decoration: none;
 }

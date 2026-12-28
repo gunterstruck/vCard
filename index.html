@@ -4,323 +4,178 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none';">
-    <title>KontaktFuchs – Digitale Visitenkarte per NFC &amp; QR</title>
-    <meta name="description" content="Einmal einrichten, lokal auf deinem Gerät speichern und per NFC-Karte oder Offline-QR teilen. iPhone & Android ohne App.">
-    <meta name="theme-color" content="#0d9488">
+    <title>KontaktFuchs – Visitenkarte per NFC und QR-Code</title>
+    <meta name="description" content="Karte ans Handy halten, Kontakt speichern. KontaktFuchs beschreibt NFC-Karten und zeigt QR-Codes. Deine Daten bleiben auf deinem Gerät.">
+    <meta name="theme-color" content="#f8fafc">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="KontaktFuchs">
     <link rel="manifest" href="./manifest.webmanifest">
     <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
     <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
-    <link rel="stylesheet" href="./assets/style.css">
-    <script src="./assets/theme-bootstrap.js"></script>
+    <link rel="stylesheet" href="./assets/style.css?v=42">
+    <link rel="stylesheet" href="./assets/fuchs-himmel.css?v=42">
+    <script src="./assets/theme-bootstrap.js?v=42"></script>
 </head>
 <body>
-    <div id="update-banner" class="message-banner info hidden" role="status">
-        <span data-i18n="updateAvailable">Eine neue Version ist verfügbar!</span>
-        <button id="reload-button" class="btn primary-btn" type="button" data-i18n="updateReload">Neu laden</button>
+    <header class="kopf">
+        <button id="marke" class="marke-knopf" type="button" data-geh="start">
+            <img src="./assets/icon.svg" alt="" width="40" height="40">
+            <span class="marke-name">Kontakt<em>Fuchs</em></span>
+        </button>
+        <button id="weg-knopf" class="rund" type="button" data-geh="weg" data-i18n="weg">Der Weg</button>
+        <button id="farbe-knopf" class="rund rund-symbol" type="button" data-i18n-label="farbe" aria-label="Hell oder dunkel">🌙</button>
+    </header>
+
+    <div id="update-banner" class="update-banner" role="status" hidden>
+        <span data-i18n="updateDa">Eine neue Version ist da.</span>
+        <button id="update-laden" class="rund" type="button" data-i18n="neuLaden">Neu laden</button>
     </div>
 
-    <div class="container">
-        <header class="app-header">
-            <div class="brand-row">
-                <button id="fox-theme-trigger" class="fox-logo-btn" type="button" aria-label="Farbwelt wechseln (Pastell-Tag oder Sternennacht)" title="Tipp zum Wechseln der Farbwelt">
-                    <img src="./assets/icon.svg" alt="KontaktFuchs Logo" width="46" height="46">
-                </button>
-                <div class="brand-text">
-                    <h1 class="brand-title">Kontakt<em>Fuchs</em></h1>
-                    <p class="brand-sub" data-i18n="subtitle">Visitenkarte · NFC &amp; QR · Lokal auf deinem Gerät</p>
+    <main>
+        <!-- Hauptseite: drei Karten, 40/30/30 -->
+        <section id="ansicht-start" class="ansicht start" hidden>
+            <h1 class="nur-vorlesen" data-i18n="startTitel">Meine Visitenkarte</h1>
+            <article class="widget widget-karte">
+                <div class="person">
+                    <div class="person-text">
+                        <h2 id="eigen-name"></h2>
+                        <div id="eigen-zeilen"></div>
+                    </div>
+                    <button id="aendern-knopf" class="text-knopf" type="button" data-geh="daten" data-i18n="aendern">Ändern</button>
                 </div>
+                <button id="schreiben-knopf" class="haupt" type="button" data-i18n="schreiben">NFC-Karte beschreiben</button>
+            </article>
+            <button id="qr-knopf" class="widget widget-zeile" type="button">
+                <span id="qr-klein" class="widget-bild widget-qr" aria-hidden="true"></span>
+                <span>
+                    <strong data-i18n="qrTitel">QR-Code zeigen</strong>
+                    <span data-i18n="qrText">Wenn keine Karte zur Hand ist. Geht auch am iPhone.</span>
+                </span>
+            </button>
+            <button id="lesen-knopf" class="widget widget-zeile" type="button">
+                <span class="widget-bild widget-nfc" aria-hidden="true">
+                    <svg viewBox="0 0 48 48"><rect x="6" y="13" width="22" height="22" rx="4"/><path d="M34 17a10 10 0 0 1 0 14M39 12a17 17 0 0 1 0 24"/></svg>
+                </span>
+                <span>
+                    <strong data-i18n="lesenTitel">Karte lesen</strong>
+                    <span data-i18n="lesenText">Fremde Karte übernehmen oder die eigene prüfen.</span>
+                </span>
+            </button>
+        </section>
+
+        <!-- Der Weg -->
+        <section id="ansicht-weg" class="ansicht weg" hidden>
+            <h1><span data-i18n="wegTitel1">Karte dranhalten.</span> <span class="verlauf" data-i18n="wegTitel2">Kontakt bleibt.</span></h1>
+            <p class="weg-unter" data-i18n="wegUnter">In fünf Stationen zur eigenen Visitenkarte.</p>
+            <div id="spur" class="spur">
+                <svg class="spur-linie" aria-hidden="true">
+                    <defs><clipPath id="spur-schnitt"><rect id="spur-hoehe" x="-20" y="-20" width="2000" height="20"/></clipPath></defs>
+                    <path class="spur-rest"/>
+                    <path class="spur-gegangen" clip-path="url(#spur-schnitt)"/>
+                </svg>
+                <img id="weg-fuchs" class="weg-fuchs" src="./assets/icon.svg" alt="" width="42" height="42">
+                <ol class="stationen">
+                    <li class="station"><div><h2 data-i18n="weg1">Deine Daten eintragen</h2><p data-i18n="weg1t">Einmal tippen oder aus deinen Kontakten holen. Alles bleibt auf deinem Handy.</p></div><span class="punkt" aria-hidden="true">1</span></li>
+                    <li class="station links"><div><h2 data-i18n="weg2">Karte beschreiben</h2><p data-i18n="weg2t">NFC-Karte an die Rückseite halten. Das geht mit Chrome auf Android.</p></div><span class="punkt" aria-hidden="true">2</span></li>
+                    <li class="station"><div><h2 data-i18n="weg3">Karte weiterreichen</h2><p data-i18n="weg3t">Dein Gegenüber hält sie ans Handy. Eine App braucht es dafür nicht.</p></div><span class="punkt" aria-hidden="true">3</span></li>
+                    <li class="station links"><div><h2 data-i18n="weg4">Kontakt speichern</h2><p data-i18n="weg4t">Android öffnet gleich die Kontakte. Das iPhone zeigt erst eine kurze Auswahl.</p></div><span class="punkt" aria-hidden="true">4</span></li>
+                    <li class="station"><div><h2 data-i18n="weg5">Selbst Karten machen</h2><p data-i18n="weg5t">Wer mag, holt sich KontaktFuchs und beschreibt eigene Karten.</p></div><span class="punkt" aria-hidden="true">5</span></li>
+                </ol>
             </div>
-            <div class="header-actions">
-                <button id="install-btn" class="pill-btn hidden" type="button" data-i18n-title="installApp" aria-label="App installieren">📥</button>
-                <button id="theme-toggle-btn" class="pill-btn" type="button" aria-pressed="false">🌙 Nacht</button>
+            <div class="weg-app">
+                <button id="installieren-knopf" class="neben" type="button" data-i18n="installieren" hidden>KontaktFuchs aufs Handy holen</button>
+                <p id="installieren-ios" class="leise" data-i18n="installierenIos" hidden>Aufs iPhone holen: in Safari auf „Teilen“ tippen, dann „Zum Home-Bildschirm“.</p>
             </div>
-        </header>
+            <div class="leiste"><button id="weg-los" class="haupt" type="button" data-i18n="wegLos">Meine Karte anlegen</button></div>
+        </section>
 
-        <nav class="tabs" role="tablist" aria-label="Bereiche">
-            <button class="tab-link active" type="button" role="tab" aria-selected="true" data-tab="my-card-tab" data-i18n="tabMyCard">📇 Meine Karte</button>
-            <button class="tab-link" type="button" role="tab" aria-selected="false" data-tab="read-tab" data-i18n="tabReceive">📲 Empfangen</button>
-            <button class="tab-link" type="button" role="tab" aria-selected="false" data-tab="weg-tab" data-i18n="tabWeg">🧭 Der Weg</button>
-        </nav>
-
-        <main>
-            <!-- Tab 1: Meine eigene Visitenkarte (immer auf Android, iPhone & Desktop nutzbar) -->
-            <section id="my-card-tab" class="tab-content active" role="tabpanel">
-                <div id="intro-tip" class="intro-tip hidden">
-                    <span><strong>Neu bei KontaktFuchs?</strong> In 5 kurzen Schritten siehst du, wie NFC &amp; QR ohne App klappen.</span>
-                    <button id="open-weg-btn" class="intro-tip-link" type="button">🧭 Der Weg</button>
-                </div>
-
-                <div class="card">
-                    <div class="card-title-row">
-                        <h2 data-i18n="myCardHeading">Meine Visitenkarte</h2>
-                        <span id="chip-fit-pill" class="status-pill">Lokal gespeichert</span>
-                    </div>
-
-                    <div id="my-card-preview" class="biz-card" aria-live="polite">
-                        <p class="biz-empty">Noch keine eigene Karte hinterlegt – unten kurz ausfüllen, aus dem Adressbuch wählen oder eine <strong>.vcf</strong>-Datei laden. KontaktFuchs merkt sie sich lokal auf deinem Gerät.</p>
-                    </div>
-
-                    <div id="write-nfc-banner" class="nfc-live-banner hidden" role="status" aria-live="polite"></div>
-
-                    <div class="action-grid">
-                        <button id="write-nfc-btn" class="btn primary-btn" type="button" data-i18n="writeNfcBtn">📲 Auf NFC-Karte schreiben</button>
-                        <button id="toggle-qr-btn" class="btn amber-btn" type="button" data-i18n="showQrBtn">🔳 QR-Code zeigen</button>
-                        <button id="save-vcf-btn" class="btn" type="button" data-i18n="saveFile">💾 Als .vcf speichern</button>
-                        <button id="share-vcf-btn" class="btn hidden" type="button" data-i18n="shareContact">📤 Kontakt teilen</button>
-                    </div>
-
-                    <div id="my-qr-panel" class="qr-panel hidden">
-                        <div id="my-qr-mount" class="qr-frame"></div>
-                        <p class="qr-caption">Einfach mit der Kamera eines anderen iPhones oder Android-Handys scannen – ganz ohne App. Alle Daten stehen privat hinter <strong>#</strong>.</p>
-                    </div>
-                </div>
-
-                <details id="card-editor-details" class="editor-card" open>
-                    <summary class="editor-summary">✏️ Kontaktdaten bearbeiten &amp; importieren</summary>
-                    <div class="editor-body">
-                        <div class="import-bar">
-                            <button id="import-contact-btn" class="btn hidden" type="button" data-i18n="importContact">📱 Aus Adressbuch laden</button>
-                            <label for="load-vcf-input" class="btn">
-                                <span data-i18n="loadFile">📂 .vcf-Datei laden</span>
-                            </label>
-                            <input type="file" id="load-vcf-input" accept=".vcf,.vcard,text/vcard,text/x-vcard" class="visually-hidden">
-                            <button id="clear-form-btn" class="btn danger-btn" type="button" data-i18n="clearCard">🗑️ Karte leeren</button>
-                        </div>
-
-                        <form id="nfc-write-form" novalidate>
-                            <div class="form-grid">
-                                <div class="form-group">
-                                    <label for="fn" data-i18n="fn">Vorname</label>
-                                    <input type="text" id="fn" name="fn" autocomplete="given-name">
-                                </div>
-                                <div class="form-group">
-                                    <label for="ln" data-i18n="ln">Nachname</label>
-                                    <input type="text" id="ln" name="ln" autocomplete="family-name">
-                                </div>
-                                <div class="form-group">
-                                    <label for="org" data-i18n="org">Firma / Organisation</label>
-                                    <input type="text" id="org" name="org" autocomplete="organization">
-                                </div>
-                                <div class="form-group">
-                                    <label for="title" data-i18n="title">Position</label>
-                                    <input type="text" id="title" name="title" autocomplete="organization-title">
-                                </div>
-                                <div class="form-group">
-                                    <label for="tel" data-i18n="tel">Telefon (Mobil)</label>
-                                    <input type="tel" id="tel" name="tel" autocomplete="tel">
-                                </div>
-                                <div class="form-group">
-                                    <label for="telWork" data-i18n="telWork">Telefon (Arbeit)</label>
-                                    <input type="tel" id="telWork" name="telWork">
-                                </div>
-                                <div class="form-group">
-                                    <label for="email" data-i18n="email">E-Mail</label>
-                                    <input type="email" id="email" name="email" autocomplete="email">
-                                </div>
-                                <div class="form-group">
-                                    <label for="url" data-i18n="url">Webseite</label>
-                                    <input type="url" id="url" name="url" placeholder="https://beispiel.de" autocomplete="url">
-                                </div>
-                                <div class="form-group full-width">
-                                    <label for="street" data-i18n="street">Straße &amp; Hausnummer</label>
-                                    <input type="text" id="street" name="street" autocomplete="street-address">
-                                </div>
-                                <div class="form-group">
-                                    <label for="zip" data-i18n="zip">PLZ</label>
-                                    <input type="text" id="zip" name="zip" autocomplete="postal-code">
-                                </div>
-                                <div class="form-group">
-                                    <label for="city" data-i18n="city">Ort</label>
-                                    <input type="text" id="city" name="city" autocomplete="address-level2">
-                                </div>
-                                <div class="form-group full-width">
-                                    <label for="country" data-i18n="country">Land</label>
-                                    <input type="text" id="country" name="country" autocomplete="country-name">
-                                </div>
-                            </div>
-                        </form>
-
-                        <details class="raw-data-details">
-                            <summary>⚙️ Experten-Optionen &amp; Rohdaten</summary>
-                            <div class="raw-data-body">
-                                <fieldset class="format-fieldset">
-                                    <legend>NFC-Speicherformat</legend>
-                                    <label class="radio-option">
-                                        <input type="radio" name="nfcFormat" value="url" checked>
-                                        <span>
-                                            <strong>Universal-Link <code>#d=</code> (Empfohlen)</strong>
-                                            <small>iPhone &amp; Android öffnen die Karte sofort ohne App. Die Daten stehen hinter „#“ und gehen an keinen Server.</small>
-                                        </span>
-                                    </label>
-                                    <label class="radio-option">
-                                        <input type="radio" name="nfcFormat" value="vcard">
-                                        <span>
-                                            <strong>Reine vCard (<code>text/vcard</code> NDEF)</strong>
-                                            <small>Komplett ohne Weblink – ideal für Offline-Übergabe zwischen Android-Geräten.</small>
-                                        </span>
-                                    </label>
-                                </fieldset>
-                                <textarea id="payload-output" readonly aria-label="Vorschau der erzeugten Daten"></textarea>
-                                <div id="payload-size" class="payload-size">0 Bytes</div>
-                            </div>
-                        </details>
+        <!-- Eigene Daten -->
+        <section id="ansicht-daten" class="ansicht daten" hidden>
+            <h1 data-i18n="datenTitel">Deine Daten</h1>
+            <p class="leise" data-i18n="datenText">Bleiben auf diesem Gerät. Leere Felder kommen nicht auf die Karte.</p>
+            <div class="knopf-reihe">
+                <button id="adressbuch-knopf" class="neben" type="button" data-i18n="ausKontakten" hidden>Aus meinen Kontakten holen</button>
+                <button id="datei-knopf" class="neben" type="button" data-i18n="ausDatei">Kontaktdatei öffnen</button>
+            </div>
+            <form id="karte-form" novalidate>
+                <label><span data-i18n="fn">Vorname</span><input type="text" name="fn" autocomplete="given-name" maxlength="300"></label>
+                <label><span data-i18n="ln">Nachname</span><input type="text" name="ln" autocomplete="family-name" maxlength="300"></label>
+                <label><span data-i18n="tel">Telefon (Mobil)</span><input type="tel" name="tel" autocomplete="tel" maxlength="300"></label>
+                <label><span data-i18n="email">E-Mail</span><input type="email" name="email" autocomplete="email" maxlength="300"></label>
+                <label><span data-i18n="org">Firma</span><input type="text" name="org" autocomplete="organization" maxlength="300"></label>
+                <label><span data-i18n="title">Position</span><input type="text" name="title" autocomplete="organization-title" maxlength="300"></label>
+                <details id="mehr-felder">
+                    <summary data-i18n="mehrFelder">Weitere Angaben</summary>
+                    <div class="mehr-felder">
+                        <label><span data-i18n="telWork">Telefon (Arbeit)</span><input type="tel" name="telWork" maxlength="300"></label>
+                        <label><span data-i18n="url">Webseite</span><input type="url" name="url" placeholder="https://" autocomplete="url" maxlength="300"></label>
+                        <label><span data-i18n="street">Straße und Hausnummer</span><input type="text" name="street" autocomplete="street-address" maxlength="300"></label>
+                        <label><span data-i18n="zip">PLZ</span><input type="text" name="zip" autocomplete="postal-code" maxlength="300"></label>
+                        <label><span data-i18n="city">Ort</span><input type="text" name="city" autocomplete="address-level2" maxlength="300"></label>
+                        <label><span data-i18n="country">Land</span><input type="text" name="country" autocomplete="country-name" maxlength="300"></label>
                     </div>
                 </details>
-            </section>
-
-            <!-- Tab 2: Empfangene Visitenkarte anzeigen & mit 1 Tipp ins Adressbuch -->
-            <section id="read-tab" class="tab-content" role="tabpanel">
-                <div class="card">
-                    <div class="card-title-row">
-                        <h2 id="receive-heading" data-i18n="contactCard">Empfangene Visitenkarte</h2>
-                        <span id="receive-source-pill" class="status-pill hidden">Empfangen</span>
-                    </div>
-
-                    <div id="received-card-view" class="hidden">
-                        <div id="contact-hero" class="biz-card"></div>
-                        <div class="action-stack receive-cta-top">
-                            <button id="save-scanned-btn" class="btn primary-btn full-width" type="button" data-i18n="saveAsContact">📇 Direkt in Kontakte speichern</button>
-                            <div class="action-row">
-                                <button id="share-scanned-btn" class="btn hidden" type="button" data-i18n="shareContact">📤 Teilen</button>
-                                <button id="copy-to-form-btn" class="btn ghost-btn" type="button" data-i18n="copyToForm">✏️ Als eigene Vorlage übernehmen</button>
-                            </div>
-                        </div>
-                        <div id="contact-card" class="received-list"></div>
-                    </div>
-
-                    <div id="receive-empty-view">
-                        <div id="receive-hint-box" class="receive-hint-box">
-                            <p id="receive-hint-text">Halte eine KontaktFuchs-NFC-Karte an dein Handy oder öffne eine <strong>.vcf</strong>-Datei.</p>
-                            <p class="muted">Gut zu wissen: iPhones (ab iOS 13) lesen Universal-Link-NFC-Karten automatisch am oberen Gehäuserand – ganz ohne geöffnete App.</p>
-                        </div>
-                        <div id="read-nfc-banner" class="nfc-live-banner hidden" role="status" aria-live="polite"></div>
-                        <div class="action-row">
-                            <button id="scan-nfc-btn" class="btn primary-btn hidden" type="button">📲 NFC-Karte jetzt lesen</button>
-                            <label for="load-vcf-receive-input" class="btn">
-                                <span>📂 .vcf-Datei öffnen</span>
-                            </label>
-                            <input type="file" id="load-vcf-receive-input" accept=".vcf,.vcard,text/vcard,text/x-vcard" class="visually-hidden">
-                        </div>
-                    </div>
-
-                    <details id="receive-raw-details" class="raw-data-details hidden">
-                        <summary data-i18n="showRawData">Rohdaten &amp; Protokoll anzeigen</summary>
-                        <div class="raw-data-body">
-                            <textarea id="raw-data-output" readonly aria-label="vCard Rohdaten"></textarea>
-                            <div id="event-log-output" class="event-log"></div>
-                        </div>
-                    </details>
-                </div>
-            </section>
-
-            <!-- Tab 3: Der Weg (WanderFuchs/EinkaufsFuchs-Stil) -->
-            <section id="weg-tab" class="tab-content" role="tabpanel">
-                <div class="card weg-karte">
-                    <div class="weg-kopf">
-                        <h2>In 5 Schritten zu deiner Visitenkarte</h2>
-                        <p>Tippe auf eine Station oder gehe Schritt für Schritt den Weg entlang.</p>
-                    </div>
-
-                    <div class="weg-buehne">
-                        <svg class="weg-pfad-svg" viewBox="0 0 360 320" role="img" aria-label="Übersicht der 5 Schritte von KontaktFuchs">
-                            <path class="weg-spur-hintergrund" d="M 48 58 C 90 66, 108 98, 132 118 C 160 142, 162 174, 182 198 C 204 224, 218 256, 246 258 C 276 260, 294 246, 312 232" />
-                            <path class="weg-spur-aktiv" d="M 48 58 C 90 66, 108 98, 132 118 C 160 142, 162 174, 182 198 C 204 224, 218 256, 246 258 C 276 260, 294 246, 312 232" />
-
-                            <g class="weg-knoten ist-aktiv" data-step="0" transform="translate(48, 58)">
-                                <circle class="weg-knoten-kreis" r="19"/>
-                                <text class="weg-knoten-zahl">1</text>
-                            </g>
-                            <g class="weg-knoten" data-step="1" transform="translate(132, 118)">
-                                <circle class="weg-knoten-kreis" r="19"/>
-                                <text class="weg-knoten-zahl">2</text>
-                            </g>
-                            <g class="weg-knoten" data-step="2" transform="translate(182, 198)">
-                                <circle class="weg-knoten-kreis" r="19"/>
-                                <text class="weg-knoten-zahl">3</text>
-                            </g>
-                            <g class="weg-knoten" data-step="3" transform="translate(246, 258)">
-                                <circle class="weg-knoten-kreis" r="19"/>
-                                <text class="weg-knoten-zahl">4</text>
-                            </g>
-                            <g class="weg-knoten" data-step="4" transform="translate(312, 232)">
-                                <circle class="weg-knoten-kreis" r="19"/>
-                                <text class="weg-knoten-zahl">5</text>
-                            </g>
-
-                            <g id="weg-fuchs-gruppe" class="weg-fuchs-gruppe" transform="translate(24, 6)">
-                                <image href="./assets/icon.svg" width="48" height="48"/>
-                            </g>
-                        </svg>
-
-                        <div class="weg-stationen">
-                            <button type="button" class="weg-station ist-aktiv" data-step="0">
-                                <span class="weg-station-num">1</span>
-                                <span>
-                                    <h3>Einmal einrichten – lokal gespeichert</h3>
-                                    <p>Tippe deine Daten ein, hole sie aus dem Handy-Adressbuch oder lade eine <strong>.vcf</strong>-Datei. KontaktFuchs merkt sie sich nur auf deinem eigenen Gerät.</p>
-                                </span>
-                            </button>
-                            <button type="button" class="weg-station" data-step="1">
-                                <span class="weg-station-num">2</span>
-                                <span>
-                                    <h3>NFC-Karte beschreiben (Android Chrome)</h3>
-                                    <p>Mit einem günstigen <strong>NTAG215</strong>- oder <strong>NTAG216</strong>-Chip wird deine Karte in einer Sekunde zur digitalen Visitenkarte.</p>
-                                </span>
-                            </button>
-                            <button type="button" class="weg-station" data-step="2">
-                                <span class="weg-station-num">3</span>
-                                <span>
-                                    <h3>Oder jederzeit per Offline-QR zeigen</h3>
-                                    <p>Keine NFC-Karte dabei oder am iPhone/Laptop? Ein Tipp zeigt deinen scharfen QR-Code direkt auf dem Bildschirm – funktioniert ohne Internet.</p>
-                                </span>
-                            </button>
-                            <button type="button" class="weg-station" data-step="3">
-                                <span class="weg-station-num">4</span>
-                                <span>
-                                    <h3>Anderes Handy hält dran – ohne App</h3>
-                                    <p>iPhones und Android-Handys erkennen die Karte sofort über den Browser oder die Kamera. Dein Gegenüber muss nichts installieren.</p>
-                                </span>
-                            </button>
-                            <button type="button" class="weg-station" data-step="4">
-                                <span class="weg-station-num">5</span>
-                                <span>
-                                    <h3>1 Tipp ins Adressbuch – privat hinter #</h3>
-                                    <p>Alle Kontaktdaten stehen im Link hinter dem <strong>#</strong>-Zeichen. Browser übertragen diesen Teil technisch nicht an einen Webserver.</p>
-                                </span>
-                            </button>
-                        </div>
-                    </div>
-
-                    <div class="weg-leiste">
-                        <span id="weg-step-label" class="weg-schritt">Schritt 1 / 5</span>
-                        <div class="weg-leiste-btns">
-                            <button id="weg-next-btn" class="btn ghost-btn" type="button">Weiter →</button>
-                            <button id="weg-start-btn" class="btn primary-btn" type="button">Zur eigenen Karte →</button>
-                        </div>
-                    </div>
-                </div>
-            </section>
-        </main>
-
-        <footer class="app-footer">
-            <p><strong>KontaktFuchs</strong> · Ein Werkzeug der <a href="https://gunterstruck.github.io/" target="_blank" rel="noopener noreferrer">Fuchs-Familie</a> · Kein Konto · Keine Werbung · Kein Tracking</p>
-            <p>Angaben gemäß § 5 DDG: Günter Struck · Lönsberg 8 · 45136 Essen · <a href="mailto:gstruck@online.de">gstruck@online.de</a></p>
-            <p>
-                <a href="./assets/datenschutz.html">Datenschutz</a> ·
-                <a href="https://gunterstruck.github.io/impressum.html" target="_blank" rel="noopener noreferrer">Impressum</a> ·
-                <a href="https://github.com/gunterstruck/vCard" target="_blank" rel="noopener noreferrer">Quelltext (GitHub)</a>
-            </p>
-            <div class="footer-actions">
-                <button id="check-for-update-btn" class="btn ghost-btn" type="button" data-i18n="checkForUpdate">Auf Updates prüfen</button>
-                <button id="clear-cache-btn" class="btn ghost-btn" type="button" data-i18n="clearCache">Cache leeren</button>
+            </form>
+            <p id="chip-hinweis" class="chip-hinweis" role="status"></p>
+            <div class="knopf-reihe">
+                <button id="datei-speichern" class="text-knopf" type="button" data-i18n="alsDatei">Als Kontaktdatei speichern</button>
+                <button id="karte-teilen" class="text-knopf" type="button" data-i18n="teilen" hidden>Kontakt teilen</button>
+                <button id="karte-leeren" class="text-knopf" type="button" data-i18n="leeren">Karte leeren</button>
             </div>
-        </footer>
-    </div>
+            <div class="leiste"><button id="daten-fertig" class="haupt" type="button" data-i18n="fertig">Fertig</button></div>
+        </section>
 
-    <div id="message-banner" class="message-banner hidden" role="alert" aria-live="polite"></div>
-    <script type="module" src="./assets/app.js"></script>
+        <!-- Auswahl beim Empfänger -->
+        <section id="ansicht-kontakt" class="ansicht kontakt" hidden>
+            <div class="kontakt-gross">
+                <div id="kontakt-kuerzel" class="kuerzel" aria-hidden="true"></div>
+                <h1 id="kontakt-name"></h1>
+                <p id="kontakt-rolle"></p>
+                <p data-i18n="teiltMitDir">möchte den Kontakt mit dir teilen.</p>
+            </div>
+            <button id="kontakt-speichern" class="haupt haupt-gross" type="button" data-i18n="kontaktSpeichern">Kontakt speichern</button>
+            <div id="speicher-hinweis" class="speicher-hinweis" role="status" hidden>
+                <p id="speicher-text"></p>
+                <button id="speicher-anders" class="text-knopf" type="button" data-i18n="andererWeg">Anderen Weg versuchen</button>
+            </div>
+            <button id="selbst-knopf" class="eigen" type="button">
+                <img src="./assets/icon.svg" alt="" width="44" height="44">
+                <span><strong id="selbst-titel" data-i18n="selbst">Selbst Karten beschreiben</strong><span id="selbst-text" data-i18n="selbstText">KontaktFuchs öffnen, kostenlos</span></span>
+            </button>
+            <details class="angaben">
+                <summary data-i18n="angaben">Alle Angaben ansehen</summary>
+                <dl id="kontakt-liste"></dl>
+                <button id="kontakt-uebernehmen" class="text-knopf" type="button" data-i18n="uebernehmen">Als meine eigene Karte übernehmen</button>
+            </details>
+            <p id="kontakt-privat" class="leise mitte" data-i18n="privat">Die Kontaktdaten stehen im Link selbst und werden an keinen Server gesendet.</p>
+        </section>
+    </main>
+
+    <footer class="fuss">
+        <p>
+            <a href="./assets/datenschutz.html" data-i18n="datenschutz">Datenschutz</a>
+            <a href="https://gunterstruck.github.io/impressum.html" target="_blank" rel="noopener noreferrer" data-i18n="impressum">Impressum</a>
+            <a href="https://github.com/gunterstruck/vCard" target="_blank" rel="noopener noreferrer" data-i18n="quelltext">Quelltext</a>
+            <button id="aktualisieren-knopf" type="button" data-i18n="aktualisieren">Aktualisieren</button>
+        </p>
+        <p><span data-i18n="familie">Teil der</span> <a href="https://gunterstruck.github.io/" target="_blank" rel="noopener noreferrer">Fuchs-Familie</a> · Günter Struck · Lönsberg 8 · 45136 Essen · <a href="mailto:gstruck@online.de">gstruck@online.de</a></p>
+    </footer>
+
+    <input type="file" id="datei-wahl" accept=".vcf,.vcard,text/vcard,text/x-vcard" hidden>
+
+    <dialog id="blatt" class="blatt" aria-labelledby="blatt-titel">
+        <div class="blatt-innen">
+            <div id="blatt-bild" class="blatt-bild"></div>
+            <div aria-live="polite">
+                <h2 id="blatt-titel"></h2>
+                <p id="blatt-text"></p>
+            </div>
+            <div id="blatt-knoepfe" class="blatt-knoepfe"></div>
+        </div>
+    </dialog>
+    <div id="meldung" class="meldung" role="status" hidden></div>
+    <script src="./assets/fuchs-himmel.js?v=42" defer></script>
+    <script type="module" src="./assets/app.js?v=42"></script>
 </body>
 </html>

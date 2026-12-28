@@ -9,7 +9,7 @@
 <body>
     <div class="container">
         <h1>Datenschutzerklärung</h1>
-        <p class="last-updated">Stand: 27. Dezember 2026 · KontaktFuchs (ehem. vCard)</p>
+        <p class="last-updated">Stand: 28. Dezember 2026 · KontaktFuchs (ehem. vCard)</p>
 
         <h2>1. Verantwortlicher</h2>
         <p><strong>Angaben gemäß § 5 DDG:</strong><br>
@@ -21,9 +21,11 @@
         <h2>2. Grundsatz: Local-First &amp; Datensparsamkeit</h2>
         <p><strong>KontaktFuchs</strong> ist ein privates Werkzeug der <a href="https://gunterstruck.github.io/" target="_blank" rel="noopener noreferrer">Fuchs-Familie</a> und arbeitet ohne Benutzerkonto, ohne Werbung, ohne Cookies und ohne Tracking-Dienste.</p>
         <ul>
-            <li><strong>Eigene Visitenkarte nur lokal:</strong> Was du unter „Meine Karte“ eingibst oder aus einer <code>.vcf</code>-Datei importierst, wird ausschließlich lokal im Browser-Speicher (<code>localStorage</code>) deines eigenen Geräts abgelegt. Du kannst es jederzeit mit „Karte leeren“ löschen.</li>
-            <li><strong>Keine Übertragung an unseren Server:</strong> Auf NFC-Tags und in QR-Codes stehen die Kontaktdaten im hinteren Teil des Links (nach dem Zeichen <code>#</code>). Browser senden diesen Abschnitt technisch nicht an den Webserver (GitHub Pages). Bei sehr alten Tags mit <code>?d=</code> konnte der Webserver den Link beim Abruf sehen.</li>
-            <li><strong>Reine vCard-Option:</strong> Im Modus <code>text/vcard</code> stehen deine Daten direkt als Standard-Visitenkarte auf dem Chip – ganz ohne Weblink.</li>
+            <li><strong>Eigene Visitenkarte nur lokal:</strong> Was du unter „Deine Daten“ eingibst oder aus einer <code>.vcf</code>-Datei importierst, wird ausschließlich lokal im Browser-Speicher (<code>localStorage</code>) deines eigenen Geräts abgelegt. Du kannst es jederzeit mit „Karte leeren“ löschen.</li>
+            <li><strong>Keine Übertragung an unseren Server:</strong> Auf jeder NFC-Karte stehen deine Kontaktdaten zweimal: als Standard-Visitenkarte (<code>text/vcard</code>), die Android-Handys direkt in die Kontakte übernehmen können, und in einem Link für iPhones. Im Link stehen die Daten hinter dem Zeichen <code>#</code>. Browser senden diesen Abschnitt technisch nicht an den Webserver (GitHub Pages). Bei sehr alten Tags mit <code>?d=</code> konnte der Webserver den Link beim Abruf sehen.</li>
+            <li><strong>QR-Code:</strong> Er enthält die Visitenkarte selbst und keinen Link.</li>
+            <li><strong>Eine Karte ist offen lesbar:</strong> Wer deine NFC-Karte oder deinen QR-Code ans Handy hält, kann alle Angaben darauf lesen. Trage deshalb nur ein, was du weitergeben möchtest.</li>
+            <li><strong>Hinweis im Kontakt:</strong> Wenn der Platz reicht, steht im Notizfeld des Kontakts die Adresse von KontaktFuchs, damit andere eigene Karten machen können.</li>
         </ul>
 
         <h2>3. Web NFC, Adressbuch-Import &amp; .vcf-Dateien</h2>

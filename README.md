@@ -8,12 +8,19 @@ Teil der [Fuchs-Familie](https://gunterstruck.github.io/) von Dipl.-Ing. Günter
 ## Was KontaktFuchs kann
 
 - **Eigene Karte lokal speichern:** Einmal eintippen, aus dem Handy-Adressbuch importieren oder als `.vcf`-Datei laden – KontaktFuchs merkt sich deine Visitenkarte lokal im Browser (`localStorage`).
-- **NFC-Karten beschreiben (Android Chrome):** Unterstützt sowohl den **Universal-Link `#d=`** (empfohlen: iPhone & Android öffnen die Karte sofort ohne App, Daten stehen privat hinter `#`) als auch **reine vCards (`text/vcard`)** für `NTAG215` (492 Bytes) & `NTAG216` (868 Bytes).
-- **Offline-QR-Code:** Auf jedem Gerät (auch iPhone & Laptop) sofort als scharfes, lokal erzeugtes SVG anzeigbar – keine externe Bibliothek, kein Netz nötig.
-- **1-Tipp-Übernahme beim Gegenüber:** Empfangene Karten lassen sich per Klick direkt ins Adressbuch speichern (`.vcf`) oder als eigene Vorlage übernehmen.
-- **Der Weg:** 5 verständliche Schritte entlang einer geschwungenen Route.
-- **Zwei Farbwelten:** `☀️ Pastell-Tag` ↔ `🌌 Sternennacht` (mit Kopfneig-Fuchs).
+- **NFC-Karten beschreiben (Chrome auf Android):** Jede Karte trägt zwei Datensätze: zuerst die Visitenkarte (`text/vcard`, Android öffnet die Kontakte), dann den Link `#d=` (iPhone öffnet die Auswahlseite). Passt mit den wichtigsten Angaben auf `NTAG215` (492 Bytes), mit allen auf `NTAG216` (868 Bytes). Nach dem Schreiben prüft KontaktFuchs die Karte.
+- **Offline-QR-Code:** Enthält die Visitenkarte selbst, lokal erzeugt, ohne Internet.
+- **Auswahl beim Gegenüber:** „Kontakt speichern“ oder „Selbst Karten beschreiben“.
+- **Karte lesen:** Sagt klar, was auf einer Karte steht: Kontakt, leer, anderer Link oder etwas anderes.
+- **Der Weg:** fünf Stationen entlang einer geschwungenen Linie, danach die Hauptseite mit drei Karten.
+- **Hell und dunkel** im Aurora-Stil mit Fuchs-Himmel (Luftballons bei Tag, Sterne bei Nacht), vier Sprachen (DE, EN, ES, FR).
 - **Beweisbare Privatsphäre:** Strenge Content-Security-Policy (`script-src 'self'; style-src 'self'`), kein Konto, keine Cookies, kein Tracking.
+
+## Aufbau
+
+`assets/karte.js` enthält vCard, Link und NFC-Nachricht ohne Oberfläche, `assets/app.js` die Bedienung. Tests: `node --test tests/karte.test.mjs`
+
+Bei Änderungen die Versionsnummer `42` in `index.html`, `offline.html`, `sw.js` und `assets/app.js` gemeinsam erhöhen.
 
 ## Kontakt & Rechtliches
 

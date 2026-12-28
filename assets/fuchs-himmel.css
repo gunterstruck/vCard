@@ -1,0 +1,239 @@
+/* ==========================================================================
+   Fuchs-Himmel – gemeinsamer, ruhiger Animations-Hintergrund der Fuchs-Familie
+   Vorbild: Homepage gunterstruck.github.io (Pastell-Tag ↔ Sternennacht)
+
+   🌌 Sternennacht: funkelnde Sterne, sanft wandernde Lichtpunkte, ab und zu
+      eine Sternschnuppe (links → rechts und rechts → links)
+   ☀️ Pastell-Tag:  ein paar zarte Luftballons, die wellenförmig schräg
+      durchs Bild schweben (TürchenKalender-365-Lebensfreude)
+
+   Regeln: nur transform/opacity (GPU), pointer-events: none, aria-hidden,
+   prefers-reduced-motion = ruhige statische Sterne, pausiert im Hintergrund-Tab.
+   Kein Inline-Style, kein externes Asset → läuft unter strengster CSP.
+   ========================================================================== */
+
+.fh-sky {
+  position: fixed;
+  inset: 0;
+  z-index: var(--fh-z, 0);
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+
+.fh-sky > span {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+/* ---------- Welche Elemente in welcher Farbwelt ---------- */
+:root:not([data-theme="night"]):not([data-theme="dark"]) .fh-stars,
+:root:not([data-theme="night"]):not([data-theme="dark"]) .fh-spark,
+:root:not([data-theme="night"]):not([data-theme="dark"]) .fh-shoot,
+:root:not([data-theme="night"]):not([data-theme="dark"]) .fh-drift {
+  display: none;
+}
+
+:root:is([data-theme="night"], [data-theme="dark"]) .fh-balloon {
+  display: none;
+}
+
+/* ---------- 🌌 Sternenfeld (ferne + nahe Schicht) ---------- */
+.fh-stars {
+  inset: 0;
+  background-repeat: repeat;
+}
+
+.fh-stars--far {
+  background-image:
+    radial-gradient(1.4px 1.4px at 24px 36px, rgb(255 255 255 / 80%), transparent),
+    radial-gradient(1.4px 1.4px at 96px 144px, rgb(196 181 253 / 75%), transparent),
+    radial-gradient(1.8px 1.8px at 188px 68px, rgb(253 224 71 / 80%), transparent),
+    radial-gradient(1.2px 1.2px at 264px 190px, rgb(255 255 255 / 65%), transparent),
+    radial-gradient(1.5px 1.5px at 342px 92px, rgb(196 181 253 / 70%), transparent),
+    radial-gradient(1.6px 1.6px at 72px 268px, rgb(45 212 191 / 65%), transparent),
+    radial-gradient(1.3px 1.3px at 312px 305px, rgb(253 224 71 / 68%), transparent);
+  background-size: 380px 340px;
+  opacity: 0.65;
+}
+
+.fh-stars--near {
+  background-image:
+    radial-gradient(2.2px 2.2px at 62px 84px, rgb(253 224 71 / 90%), transparent 70%),
+    radial-gradient(2px 2px at 218px 210px, rgb(255 255 255 / 90%), transparent 70%),
+    radial-gradient(2.4px 2.4px at 396px 120px, rgb(196 181 253 / 90%), transparent 70%),
+    radial-gradient(2px 2px at 142px 370px, rgb(45 212 191 / 80%), transparent 70%),
+    radial-gradient(2.2px 2.2px at 584px 56px, rgb(255 255 255 / 85%), transparent 70%);
+  background-size: 640px 440px;
+  opacity: 0.8;
+}
+
+/* Funkelnde 4-Zack-Sterne */
+.fh-spark {
+  inline-size: 12px;
+  block-size: 12px;
+  clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
+  background-color: rgb(255 201 118 / 85%);
+  opacity: 0.6;
+}
+.fh-spark--1 { inset-block-start: 11%; inset-inline-start: 12%; }
+.fh-spark--2 { inset-block-start: 22%; inset-inline-end: 9%; inline-size: 15px; block-size: 15px; }
+.fh-spark--3 { inset-block-start: 64%; inset-inline-start: 6%; inline-size: 9px; block-size: 9px; background-color: rgb(147 197 253 / 85%); }
+.fh-spark--4 { inset-block-start: 82%; inset-inline-end: 14%; background-color: rgb(147 197 253 / 85%); }
+
+/* Sternschnuppen */
+.fh-shoot {
+  inset-block-start: 14%;
+  inset-inline-start: 6%;
+  inline-size: 120px;
+  block-size: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgb(255 184 77 / 0%), rgb(255 201 118 / 85%) 72%, #ffffff 100%);
+  filter: drop-shadow(0 0 7px rgb(255 184 77 / 70%));
+  opacity: 0;
+  transform: rotate(16deg);
+}
+.fh-shoot--2 {
+  inset-block-start: 34%;
+  inset-inline-start: 72%;
+  inline-size: 96px;
+  background: linear-gradient(90deg, rgb(186 230 253 / 0%), rgb(186 230 253 / 82%) 72%, #ffffff 100%);
+  filter: drop-shadow(0 0 6px rgb(186 230 253 / 65%));
+  transform: rotate(156deg);
+}
+
+/* Sanft von links nach rechts wandernde Lichtpunkte */
+.fh-drift {
+  inset-inline-start: 0;
+  inline-size: 4px;
+  block-size: 4px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 0%, #bae6fd 48%, transparent 100%);
+  box-shadow: 0 0 9px rgb(186 230 253 / 75%);
+  opacity: 0;
+}
+.fh-drift--1 { inset-block-start: 18%; }
+.fh-drift--2 {
+  inset-block-start: 47%;
+  inline-size: 3px;
+  block-size: 3px;
+  background: radial-gradient(circle, #fffbeb 0%, #fbbf24 52%, transparent 100%);
+  box-shadow: 0 0 9px rgb(251 191 36 / 70%);
+}
+.fh-drift--3 { inset-block-start: 76%; inline-size: 5px; block-size: 5px; }
+
+/* ---------- ☀️ Pastell-Luftballons ---------- */
+.fh-balloon {
+  inset-inline-start: 0;
+  inline-size: 22px;
+  block-size: 28px;
+  border-radius: 50% 50% 48% 48% / 56% 56% 44% 44%;
+  background: radial-gradient(circle at 34% 30%, rgb(255 255 255 / 75%) 0 12%, transparent 30%), var(--fh-b, #fb7185);
+  box-shadow: inset -3px -4px 6px rgb(30 36 72 / 10%), 0 6px 12px rgb(46 42 94 / 10%);
+  opacity: 0;
+}
+.fh-balloon::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-start: 50%;
+  inline-size: 1px;
+  block-size: 22px;
+  background: linear-gradient(180deg, rgb(30 36 72 / 28%), transparent);
+}
+.fh-balloon--1 { --fh-b: rgb(251 113 133 / 70%); inset-block-start: 82%; }
+.fh-balloon--2 { --fh-b: rgb(56 189 248 / 66%); inset-block-start: 92%; inline-size: 18px; block-size: 23px; }
+.fh-balloon--3 { --fh-b: rgb(245 158 11 / 64%); inset-block-start: 70%; inline-size: 16px; block-size: 21px; }
+.fh-balloon--4 { --fh-b: rgb(139 92 246 / 58%); inset-block-start: 96%; }
+
+/* ---------- Bewegung (nur wenn erwünscht) ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  .fh-stars--near { animation: fh-breathe 7s ease-in-out infinite alternate; }
+  .fh-spark { animation: fh-twinkle 6s ease-in-out infinite alternate; }
+  .fh-spark--2 { animation-duration: 7.5s; animation-delay: -2s; }
+  .fh-spark--3 { animation-duration: 8.5s; animation-delay: -4s; }
+  .fh-spark--4 { animation-duration: 6.8s; animation-delay: -1s; }
+
+  .fh-shoot--1 { animation: fh-shoot-ltr 15s ease-out 3s infinite; }
+  .fh-shoot--2 { animation: fh-shoot-rtl 23s ease-out 10s infinite; }
+
+  .fh-drift--1 { animation: fh-glide 46s linear -8s infinite; }
+  .fh-drift--2 { animation: fh-glide 58s linear -30s infinite; }
+  .fh-drift--3 { animation: fh-glide 52s linear -44s infinite reverse; }
+
+  .fh-balloon--1 { animation: fh-float-ltr 38s ease-in-out -6s infinite; }
+  .fh-balloon--2 { animation: fh-float-rtl 46s ease-in-out -22s infinite; }
+  .fh-balloon--3 { animation: fh-float-ltr 52s ease-in-out -36s infinite; }
+  .fh-balloon--4 { animation: fh-float-rtl 42s ease-in-out -14s infinite; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fh-shoot,
+  .fh-drift,
+  .fh-balloon { display: none !important; }
+}
+
+.fh-sky.fh-paused > span { animation-play-state: paused !important; }
+
+@keyframes fh-breathe {
+  from { opacity: 0.5; }
+  to { opacity: 0.92; }
+}
+
+@keyframes fh-twinkle {
+  from { opacity: 0.3; transform: scale(0.82); }
+  to { opacity: 0.95; transform: scale(1.12); }
+}
+
+@keyframes fh-shoot-ltr {
+  0% { opacity: 0; transform: rotate(16deg) translate3d(-40px, 0, 0) scaleX(0.35); }
+  2% { opacity: 0.85; }
+  10% { opacity: 0; transform: rotate(16deg) translate3d(420px, 0, 0) scaleX(1.1); }
+  100% { opacity: 0; transform: rotate(16deg) translate3d(420px, 0, 0); }
+}
+
+@keyframes fh-shoot-rtl {
+  0% { opacity: 0; transform: rotate(156deg) translate3d(-30px, 0, 0) scaleX(0.35); }
+  2% { opacity: 0.8; }
+  10% { opacity: 0; transform: rotate(156deg) translate3d(380px, 0, 0) scaleX(1.05); }
+  100% { opacity: 0; transform: rotate(156deg) translate3d(380px, 0, 0); }
+}
+
+@keyframes fh-glide {
+  0% { opacity: 0; transform: translate3d(-6vw, 0, 0) scale(0.8); }
+  12% { opacity: 0.55; }
+  50% { opacity: 0.38; transform: translate3d(52vw, -24px, 0) scale(1.08); }
+  88% { opacity: 0.55; }
+  100% { opacity: 0; transform: translate3d(108vw, -34px, 0) scale(0.85); }
+}
+
+@keyframes fh-float-ltr {
+  0% { opacity: 0; transform: translate3d(-8vw, 0, 0) rotate(-6deg); }
+  8% { opacity: 0.85; }
+  25% { transform: translate3d(22vw, -14vh, 0) rotate(5deg); }
+  50% { transform: translate3d(50vw, -30vh, 0) rotate(-4deg); }
+  75% { transform: translate3d(78vw, -46vh, 0) rotate(6deg); }
+  92% { opacity: 0.85; }
+  100% { opacity: 0; transform: translate3d(108vw, -62vh, 0) rotate(-3deg); }
+}
+
+@keyframes fh-float-rtl {
+  0% { opacity: 0; transform: translate3d(108vw, 0, 0) rotate(6deg); }
+  8% { opacity: 0.8; }
+  25% { transform: translate3d(80vw, -16vh, 0) rotate(-5deg); }
+  50% { transform: translate3d(52vw, -32vh, 0) rotate(4deg); }
+  75% { transform: translate3d(24vw, -48vh, 0) rotate(-6deg); }
+  92% { opacity: 0.8; }
+  100% { opacity: 0; transform: translate3d(-8vw, -64vh, 0) rotate(3deg); }
+}
+
+@media (forced-colors: active) {
+  .fh-sky { display: none; }
+}
+
+/* KontaktFuchs: Himmel liegt hinter allen Karten, über den Lichtwolken (body::before). */
+.fh-sky {
+  --fh-z: -1;
+}
