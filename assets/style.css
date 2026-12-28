@@ -91,26 +91,23 @@ h1 { font-size: 1.8rem; line-height: 1.12; text-wrap: balance; }
 .text-knopf { min-height: 44px; padding: 0 4px; color: var(--akzent); font-size: .92rem; font-weight: 600; }
 .knopf-reihe { display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .knopf-reihe .neben { flex: 1 1 200px; }
-.haupt:active, .neben:active, .rund:active, .widget-zeile:active, .eigen:active { transform: scale(.98); }
+.haupt:active, .neben:active, .rund:active, .eigen:active { transform: scale(.98); }
 
-/* Hauptseite 40/30/30 */
-.start { display: flex; flex-direction: column; gap: 12px; padding: 4px 16px 16px; min-height: max(540px, calc(100vh - var(--kopf-hoehe))); min-height: max(540px, calc(100dvh - var(--kopf-hoehe))); }
+/* Hauptseite: der QR-Code zuerst */
+.start { display: flex; flex-direction: column; gap: 12px; padding: 4px 16px 16px; min-height: calc(100vh - var(--kopf-hoehe)); min-height: calc(100dvh - var(--kopf-hoehe)); }
 .widget { border-radius: 26px; border: 1px solid var(--linie); background: var(--glas); padding: 16px 18px; text-align: left; }
-.widget-karte { flex: 4 1 0; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; background: var(--verlauf-sanft), var(--glas); }
+.widget-karte { flex: 1 0 auto; display: flex; flex-direction: column; gap: 12px; background: var(--verlauf-sanft), var(--glas); }
 .person { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .person-text { min-width: 0; overflow-wrap: anywhere; }
-.person h2, .widget strong { display: block; font-size: 1.18rem; line-height: 1.2; }
-.person p, .widget-zeile span span { color: var(--leise); font-size: .92rem; }
-.person p { margin-top: 3px; }
-.widget-zeile { flex: 3 1 0; width: 100%; display: flex; align-items: center; gap: 16px; }
-.widget-zeile strong { margin-bottom: 4px; }
-.widget-bild { width: 92px; height: 92px; flex: none; display: grid; place-items: center; border-radius: 16px; }
-.widget-qr { background: #fff; overflow: hidden; }
-.widget-qr svg { width: 100%; height: 100%; }
-.widget-qr img { width: 56px; height: 56px; opacity: .55; }
-.widget-nfc { background: var(--verlauf-sanft); }
-.widget-nfc svg { width: 52px; height: 52px; }
-.widget-nfc svg, .wellen svg { fill: none; stroke: var(--akzent); stroke-width: 2.4; stroke-linecap: round; }
+.person h2 { font-size: 1.18rem; line-height: 1.2; }
+.person p { margin-top: 3px; color: var(--leise); font-size: .92rem; }
+.person .text-knopf { flex: none; margin-top: -10px; }
+.qr-gross { flex: 1 0 auto; display: grid; place-items: center; }
+.qr-gross .qr-svg { display: block; width: min(340px, 100%, 50vh); height: auto; border-radius: 18px; }
+.qr-gross img { width: 104px; height: 104px; border-radius: 24px; }
+#qr-hinweis:empty { display: none; }
+.chip-alt { padding: 12px 16px; border-radius: 18px; background: var(--verlauf-sanft), var(--glas); border: 1px solid var(--akzent); font-size: .95rem; }
+.wellen svg { fill: none; stroke: var(--akzent); stroke-width: 2.4; stroke-linecap: round; }
 
 /* Der Weg */
 .weg { padding: 4px 16px 0; }
@@ -170,7 +167,6 @@ details[open] > summary::after { content: "▴"; }
 .blatt h2 { font-size: 1.38rem; margin-bottom: 6px; text-wrap: balance; }
 .blatt p { color: var(--leise); margin-bottom: 16px; overflow-wrap: anywhere; }
 .blatt-bild:empty { display: none; }
-.blatt-bild .qr-svg { display: block; width: min(320px, 78vw, 52vh); margin: 0 auto 16px; border-radius: 18px; }
 .wellen { width: 92px; height: 92px; margin: 0 auto 14px; display: grid; place-items: center; border-radius: 50%; background: var(--verlauf); color: #fff; font-size: 2.6rem; font-weight: 800; }
 .wellen svg { width: 52px; height: 52px; stroke: #fff; }
 .wellen.wartet { animation: warten 1.8s ease-in-out infinite; }
@@ -192,7 +188,6 @@ details[open] > summary::after { content: "▴"; }
     .marke-knopf { gap: 8px; font-size: 1rem; }
     .marke-knopf img { width: 34px; height: 34px; }
     .rund { padding: 0 10px; }
-    .widget-zeile { gap: 12px; padding: 14px; }
 }
 
 /* Aufkleber */

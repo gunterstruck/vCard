@@ -1,17 +1,18 @@
 /**
  * KontaktFuchs – Oberfläche. Alles läuft auf dem Gerät: kein Konto, kein Server, strenge CSP.
  */
-import { qrErzeugen, qrAlsSvg } from './qrcode.js?v=45';
-import { AUFKLEBER, aufkleberSvg } from './aufkleber.js?v=45';
+import { qrErzeugen, qrAlsSvg } from './qrcode.js?v=46';
+import { AUFKLEBER, aufkleberSvg } from './aufkleber.js?v=46';
 import {
     BASIS_URL, GRENZEN, bereinigen, fehlerInKarte, gleicheKarte, istWebadresse,
     karteBeschreiben, karteErkennen, linkErzeugen, linkLesen, nfcNachricht, vcardErzeugen, vcardLesen,
-} from './karte.js?v=45';
+} from './karte.js?v=46';
 
 const SPEICHER = {
     karte: 'kontaktfuchs-eigene-karte',
     farbe: 'kontaktfuchs-theme',
     weg: 'kontaktfuchs-weg-seen',
+    chip: 'kontaktfuchs-letzte-nfc-karte',
 };
 const SCHREIB_ZEIT = 25000;
 const LESE_ZEIT = 60000;
@@ -75,7 +76,7 @@ async function spracheLaden() {
     const sprache = ['de', 'en', 'es', 'fr'].includes(wunsch) ? wunsch : 'en';
     for (const l of [sprache, 'de']) {
         try {
-            const antwort = await fetch(`./lang/${l}.json?v=45`);
+            const antwort = await fetch(`./lang/${l}.json?v=46`);
             if (!antwort.ok) continue;
             texte = await antwort.json();
             document.documentElement.lang = l;
@@ -174,25 +175,43 @@ function startZeigen() {
     const voll = hatKarte();
     $('eigen-name').textContent = voll ? vollerName(eigene) : t('eigenLeer');
     const zeilen = voll
-        ? [[eigene.title, eigene.org].filter(Boolean).join(' · '), eigene.tel || eigene.telWork, eigene.email]
+        ? [[eigene.title, eigene.org].filter(Boolean).join(' · '), eigene.tel || eigene.telWork]
         : [t('eigenLeerText')];
     $('eigen-zeilen').replaceChildren(...zeilen.filter(Boolean).map((z) => neu('p', '', z)));
     $('aendern-knopf').hidden = !voll;
-    $('schreiben-knopf').textContent = voll ? t('schreiben') : t('eintragen');
-    const bild = $('qr-klein');
-    const qr = voll && qrBauen();
-    if (qr) bild.replaceChildren(qr);
+    $('eintragen-knopf').hidden = voll;
+
+    const fehler = voll && fehlerInKarte(eigene);
+    const qr = voll && !fehler && qrBauen();
+    $('qr-hinweis').textContent = !voll ? '' : t(fehler || (qr ? 'qrBlatt' : 'qrZuGross'));
+    if (qr) $('qr-gross').replaceChildren(qr);
     else {
         const fuchs = neu('img');
         fuchs.src = './assets/icon.svg';
         fuchs.alt = '';
-        bild.replaceChildren(fuchs);
+        $('qr-gross').replaceChildren(fuchs);
     }
+
+    const alt = voll && chipVeraltet();
+    $('chip-alt').hidden = !alt;
+    $('schreiben-knopf').hidden = !voll;
+    $('schreiben-knopf').textContent = t(alt ? 'schreibenNeu' : 'schreiben');
+}
+
+// ---------- Was zuletzt auf der NFC-Karte stand ----------
+const chipMerken = (daten) => merken(SPEICHER.chip, daten ? JSON.stringify(bereinigen(daten)) : null);
+
+/** Nur bei derselben Person: Wer eine Karte verschenkt hat, soll keinen Hinweis bekommen. */
+function chipVeraltet() {
+    let chip;
+    try { chip = JSON.parse(erinnern(SPEICHER.chip)); } catch { /* unlesbar zählt als unbekannt */ }
+    if (!chip || gleicheKarte(chip, eigene)) return false;
+    return chip.fn === eigene.fn || chip.ln === eigene.ln;
 }
 
 function qrBauen() {
     try {
-        return qrAlsSvg(qrErzeugen(vcardErzeugen(eigene), { stufe: 'L' }), t('qrTitel'));
+        return qrAlsSvg(qrErzeugen(vcardErzeugen(eigene), { stufe: 'L' }), t('qrBlatt'));
     } catch {
         return null;
     }
@@ -338,13 +357,6 @@ function bildZeichen(zeichen) {
     return el;
 }
 
-function qrZeigen() {
-    if (!karteBereit()) return;
-    const bild = qrBauen();
-    if (!bild) { melden(t('qrZuGross')); return; }
-    blattZeigen({ titel: 'qrBlatt', text: t('qrBlattText'), bild });
-}
-
 async function linkKopieren() {
     try {
         await navigator.clipboard.writeText(linkErzeugen(eigene));
@@ -392,7 +404,7 @@ async function karteSchreiben() {
     if (!hatNfc) {
         blattZeigen({
             titel: 'ohneSchreiben', text: t('ohneSchreibenText'), bild: bildWellen(),
-            knoepfe: [['qrTitel', qrZeigen], ['linkKopieren', linkKopieren]],
+            knoepfe: [['linkKopieren', linkKopieren]],
         });
         return;
     }
@@ -425,6 +437,8 @@ async function karteSchreiben() {
     }
     if (nfcLauf !== lauf) return;
     brummen();
+    chipMerken(eigene);
+    startZeigen();
     blattZeigen({ titel: 'geschrieben', text: t('geschriebenText'), bild: bildZeichen('✓') });
     kartePruefen();
 }
@@ -493,7 +507,7 @@ async function karteLesen(uebernehmen = false) {
         const fremd = hatKarte() && vollerName(fund.daten || {}) !== vollerName(eigene);
         if (uebernehmen && fund.art === 'kontakt' && !fremd) {
             blattSchliessen();
-            eigeneUebernehmen(fund.daten, 'uebernommen');
+            if (eigeneUebernehmen(fund.daten, 'uebernommen')) chipMerken(fund.daten);
         } else fundZeigen(fund);
     };
     leser.onreadingerror = () => {
@@ -511,10 +525,14 @@ function fundZeigen(fund) {
     if (fund.art === 'kontakt') {
         if (!gleicheKarte(fund.daten, eigene)) {
             if (vollerName(fund.daten) !== vollerName(eigene)) { kontaktZeigen(fund.daten); return; }
+            chipMerken(fund.daten);
+            startZeigen();
             blattZeigen({ titel: 'karteEigen', text: t('karteEigenAnders'), bild: bildWellen(), knoepfe: beschreiben });
             return;
         }
         const aktuell = fund.hatVcard && fund.hatLink;
+        chipMerken(fund.daten);
+        startZeigen();
         blattZeigen({
             titel: 'karteEigen', text: t(aktuell ? 'karteEigenText' : 'karteEigenAlt'),
             bild: bildZeichen('✓'), knoepfe: aktuell ? [] : beschreiben,
@@ -688,7 +706,6 @@ function verdrahten() {
     document.querySelectorAll('[data-geh]').forEach((k) => k.addEventListener('click', () => gehe(k.dataset.geh)));
     klick('farbe-knopf', farbeWechseln);
     klick('schreiben-knopf', karteSchreiben);
-    klick('qr-knopf', qrZeigen);
     klick('lesen-knopf', () => karteLesen());
     klick('karte-aendern', () => karteLesen(true));
     klick('aufkleber-drucken', aufkleberDrucken);
@@ -728,6 +745,7 @@ function verdrahten() {
     klick('karte-leeren', () => {
         if (!hatKarte() || !confirm(t('leerenFrage'))) return;
         karteSetzen({});
+        chipMerken(null);
         formularFuellen();
         chipZeigen();
     });

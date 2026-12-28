@@ -13,9 +13,9 @@
     <link rel="manifest" href="./manifest.webmanifest">
     <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
     <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
-    <link rel="stylesheet" href="./assets/style.css?v=45">
-    <link rel="stylesheet" href="./assets/fuchs-himmel.css?v=45">
-    <script src="./assets/theme-bootstrap.js?v=45"></script>
+    <link rel="stylesheet" href="./assets/style.css?v=46">
+    <link rel="stylesheet" href="./assets/fuchs-himmel.css?v=46">
+    <script src="./assets/theme-bootstrap.js?v=46"></script>
 </head>
 <body>
     <header class="kopf">
@@ -42,26 +42,15 @@
                         <h2 id="eigen-name"></h2>
                         <div id="eigen-zeilen"></div>
                     </div>
-                    <button id="aendern-knopf" class="text-knopf" type="button" data-geh="daten" data-i18n="aendern">Ändern</button>
+                    <button id="aendern-knopf" class="text-knopf" type="button" data-geh="daten" data-i18n="aendern">Daten ändern</button>
                 </div>
-                <button id="schreiben-knopf" class="haupt" type="button" data-i18n="schreiben">NFC-Karte beschreiben</button>
+                <div id="qr-gross" class="qr-gross"></div>
+                <p id="qr-hinweis" class="leise mitte"></p>
+                <button id="eintragen-knopf" class="haupt" type="button" data-geh="daten" data-i18n="eintragen">Daten eintragen</button>
             </article>
-            <button id="qr-knopf" class="widget widget-zeile" type="button">
-                <span id="qr-klein" class="widget-bild widget-qr" aria-hidden="true"></span>
-                <span>
-                    <strong data-i18n="qrTitel">QR-Code zeigen</strong>
-                    <span data-i18n="qrText">Wenn keine Karte zur Hand ist. Geht auch am iPhone.</span>
-                </span>
-            </button>
-            <button id="lesen-knopf" class="widget widget-zeile" type="button">
-                <span class="widget-bild widget-nfc" aria-hidden="true">
-                    <svg viewBox="0 0 48 48"><rect x="6" y="13" width="22" height="22" rx="4"/><path d="M34 17a10 10 0 0 1 0 14M39 12a17 17 0 0 1 0 24"/></svg>
-                </span>
-                <span>
-                    <strong data-i18n="lesenTitel">Karte lesen</strong>
-                    <span data-i18n="lesenText">Fremde Karte übernehmen oder die eigene prüfen.</span>
-                </span>
-            </button>
+            <p id="chip-alt" class="chip-alt" role="status" data-i18n="chipAlt" hidden>Auf deiner zuletzt beschriebenen NFC-Karte stehen noch die alten Daten.</p>
+            <button id="schreiben-knopf" class="haupt" type="button" data-i18n="schreiben">NFC-Karte beschreiben</button>
+            <button id="lesen-knopf" class="neben" type="button" data-i18n="lesenTitel">Karte lesen</button>
             <button class="text-knopf mitte" type="button" data-geh="aufkleber" data-i18n="aufkleberLink">Aufkleber für die Rückseite drucken</button>
         </section>
 
@@ -205,7 +194,7 @@
     </dialog>
     <div id="druckbogen" class="druckbogen" aria-hidden="true"></div>
     <div id="meldung" class="meldung" role="status" hidden></div>
-    <script src="./assets/fuchs-himmel.js?v=45" defer></script>
-    <script type="module" src="./assets/app.js?v=45"></script>
+    <script src="./assets/fuchs-himmel.js?v=46" defer></script>
+    <script type="module" src="./assets/app.js?v=46"></script>
 </body>
 </html>

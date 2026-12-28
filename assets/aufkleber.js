@@ -2,8 +2,8 @@
  * Aufkleber für die Kartenrückseite als eigenständiges SVG (80 × 50 mm).
  * Der QR-Code enthält nur die Adresse von KontaktFuchs, keine Kontaktdaten.
  */
-import { qrErzeugen } from './qrcode.js?v=45';
-import { BASIS_URL } from './karte.js?v=45';
+import { qrErzeugen } from './qrcode.js?v=46';
+import { BASIS_URL } from './karte.js?v=46';
 
 export const AUFKLEBER = { breite: 800, hoehe: 500, proBogen: 10, adresse: `${BASIS_URL}#karte` };
 
