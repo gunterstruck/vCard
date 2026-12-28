@@ -1,12 +1,12 @@
 /**
  * KontaktFuchs – Oberfläche. Alles läuft auf dem Gerät: kein Konto, kein Server, strenge CSP.
  */
-import { qrErzeugen, qrAlsSvg } from './qrcode.js?v=44';
-import { AUFKLEBER, aufkleberSvg } from './aufkleber.js?v=44';
+import { qrErzeugen, qrAlsSvg } from './qrcode.js?v=45';
+import { AUFKLEBER, aufkleberSvg } from './aufkleber.js?v=45';
 import {
     BASIS_URL, GRENZEN, bereinigen, fehlerInKarte, gleicheKarte, istWebadresse,
     karteBeschreiben, karteErkennen, linkErzeugen, linkLesen, nfcNachricht, vcardErzeugen, vcardLesen,
-} from './karte.js?v=44';
+} from './karte.js?v=45';
 
 const SPEICHER = {
     karte: 'kontaktfuchs-eigene-karte',
@@ -75,7 +75,7 @@ async function spracheLaden() {
     const sprache = ['de', 'en', 'es', 'fr'].includes(wunsch) ? wunsch : 'en';
     for (const l of [sprache, 'de']) {
         try {
-            const antwort = await fetch(`./lang/${l}.json?v=44`);
+            const antwort = await fetch(`./lang/${l}.json?v=45`);
             if (!antwort.ok) continue;
             texte = await antwort.json();
             document.documentElement.lang = l;
@@ -460,7 +460,10 @@ async function kartePruefen() {
     }
 }
 
-/** Mit „uebernehmen“ landen die gelesenen Daten gleich im eigenen Formular. */
+/**
+ * Mit „uebernehmen“ landen die gelesenen Daten gleich im eigenen Formular. Steht hier schon
+ * eine eigene Karte und die gelesene gehört jemand anderem, erscheint sie als Kontakt.
+ */
 async function karteLesen(uebernehmen = false) {
     const nochmal = () => karteLesen(uebernehmen);
     if (!hatNfc) {
@@ -487,7 +490,8 @@ async function karteLesen(uebernehmen = false) {
         if (fund.art === 'leer' && nochAlt()) return;
         nfcBeenden();
         brummen();
-        if (uebernehmen && fund.art === 'kontakt') {
+        const fremd = hatKarte() && vollerName(fund.daten || {}) !== vollerName(eigene);
+        if (uebernehmen && fund.art === 'kontakt' && !fremd) {
             blattSchliessen();
             eigeneUebernehmen(fund.daten, 'uebernommen');
         } else fundZeigen(fund);

@@ -56,7 +56,7 @@
     "teilen": "Share contact",
     "leeren": "Clear card",
     "leerenFrage": "Delete the details you entered on this device?",
-    "ersetzenFrage": "Replace your current card with this?",
+    "ersetzenFrage": "Replace “My contact card” with these details? Your current details in KontaktFuchs will be lost.",
     "fertig": "Done",
     "teiltMitDir": "would like to share their contact with you.",
     "kontaktSpeichern": "Save contact",
