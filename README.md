@@ -20,7 +20,7 @@ Teil der [Fuchs-Familie](https://gunterstruck.github.io/) von Dipl.-Ing. Günter
 
 `assets/karte.js` enthält vCard, Link und NFC-Nachricht ohne Oberfläche, `assets/app.js` die Bedienung. Tests: `node --test tests/karte.test.mjs`
 
-Bei Änderungen die Versionsnummer `42` in `index.html`, `offline.html`, `sw.js` und `assets/app.js` gemeinsam erhöhen.
+Bei Änderungen die Versionsnummer (`?v=…` und Cache-Name) in `index.html`, `offline.html`, `sw.js` und `assets/app.js` gemeinsam erhöhen.
 
 ## Kontakt & Rechtliches
 

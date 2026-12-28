@@ -1,9 +1,9 @@
 /**
  * Service Worker – KontaktFuchs (Offline-fähig, CSP-freundlich)
  */
-const CORE_CACHE_NAME = 'kontaktfuchs-core-v42';
+const CORE_CACHE_NAME = 'kontaktfuchs-core-v43';
 
-const V = '?v=42';
+const V = '?v=43';
 const CORE_ASSETS = [
     './',
     './index.html',

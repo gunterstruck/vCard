@@ -24,14 +24,16 @@ export function saeubern(wert) {
         .replace(/[\r\n\t]+/g, ' ')
         .replace(/[\x00-\x1F\x7F]/g, '')
         .trim()
-        .slice(0, GRENZEN.FELD);
+        .slice(0, GRENZEN.FELD)
+        .trim();
 }
 
 /** Nur bekannte, gefüllte Felder in fester Reihenfolge. */
 export function bereinigen(daten) {
     const sauber = {};
     for (const feld of Object.keys(KURZ)) {
-        const wert = saeubern(daten?.[feld]);
+        const roh = saeubern(daten?.[feld]);
+        const wert = feld.startsWith('tel') ? roh.replace(/^(tel:\s*)+/i, '') : roh;
         if (wert) sauber[feld] = wert;
     }
     return sauber;
@@ -60,8 +62,8 @@ export function fehlerInKarte(d) {
 // ---------- vCard ----------
 const maskieren = (w) => String(w || '').replace(/([\\;,])/g, '\\$1').replace(/\n/g, '\\n');
 const entmaskieren = (w) => String(w || '').replace(/\\([\\;,:nN])/g, (_, z) => (z === 'n' || z === 'N' ? ' ' : z));
-const teile = (w) => (String(w).match(/(?:\\.|[^;\\])*(?:;|$)/g) || [])
-    .map((s) => saeubern(entmaskieren(s.replace(/;$/, ''))));
+const teile = (w) => [...String(w).matchAll(/((?:\\.|[^;\\])*)(?:;|$)/g)]
+    .map((m) => saeubern(entmaskieren(m[1])));
 
 export function vcardErzeugen(daten, notiz = '') {
     const d = bereinigen(daten);
@@ -104,8 +106,8 @@ export function vcardLesen(text) {
             case 'ORG': d.org = teile(wert)[0]; break;
             case 'TITLE': d.title = einzeln; break;
             case 'TEL':
-                if (/WORK/.test(kopf) && !/CELL/.test(kopf)) d.telWork ||= einzeln.replace(/^tel:/i, '');
-                else d.tel ||= einzeln.replace(/^tel:/i, '');
+                if (/WORK/.test(kopf) && !/CELL/.test(kopf)) d.telWork ||= saeubern(wert);
+                else d.tel ||= saeubern(wert);
                 break;
             case 'EMAIL': if (EMAIL.test(einzeln)) d.email ||= einzeln; break;
             case 'URL': if (istWebadresse(einzeln)) d.url ||= einzeln; break;
@@ -187,6 +189,11 @@ export function nfcNachricht(daten, notiz = '', basis = BASIS_URL) {
     const mit = bauen(notiz);
     const grenze = ohne.bytes <= GRENZEN.NTAG215 ? GRENZEN.NTAG215 : GRENZEN.NTAG216;
     return mit.bytes <= grenze ? mit : ohne;
+}
+
+/** Kurzfassung der Datensätze für Fehlermeldungen, ohne Inhalte. */
+export function karteBeschreiben(records) {
+    return (records || []).map((r) => `${r.mediaType || r.recordType} ${r.data?.byteLength ?? 0} B`).join(', ') || '0 B';
 }
 
 /**

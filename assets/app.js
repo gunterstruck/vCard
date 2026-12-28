@@ -1,11 +1,11 @@
 /**
  * KontaktFuchs – Oberfläche. Alles läuft auf dem Gerät: kein Konto, kein Server, strenge CSP.
  */
-import { qrErzeugen, qrAlsSvg } from './qrcode.js?v=42';
+import { qrErzeugen, qrAlsSvg } from './qrcode.js?v=43';
 import {
     BASIS_URL, GRENZEN, bereinigen, fehlerInKarte, gleicheKarte, istWebadresse,
-    karteErkennen, linkErzeugen, linkLesen, nfcNachricht, vcardErzeugen, vcardLesen,
-} from './karte.js?v=42';
+    karteBeschreiben, karteErkennen, linkErzeugen, linkLesen, nfcNachricht, vcardErzeugen, vcardLesen,
+} from './karte.js?v=43';
 
 const SPEICHER = {
     karte: 'kontaktfuchs-eigene-karte',
@@ -14,7 +14,10 @@ const SPEICHER = {
 };
 const SCHREIB_ZEIT = 25000;
 const LESE_ZEIT = 60000;
-const VERSUCHE = 3;
+const VERSUCHE = 6;
+// Chrome liest beim Start zuerst über die alte Verbindung zur noch anliegenden Karte. Bei frisch
+// eingerichteten Karten kommt dabei immer „leer“ zurück (NdefFormattableHandler.read in Chromium).
+const ALTE_VERBINDUNG = 2000;
 const FELDER_MEHR = ['telWork', 'url', 'street', 'zip', 'city', 'country'];
 const NFC_BILD = 'M34 17a10 10 0 0 1 0 14M39 12a17 17 0 0 1 0 24';
 
@@ -71,7 +74,7 @@ async function spracheLaden() {
     const sprache = ['de', 'en', 'es', 'fr'].includes(wunsch) ? wunsch : 'en';
     for (const l of [sprache, 'de']) {
         try {
-            const antwort = await fetch(`./lang/${l}.json?v=42`);
+            const antwort = await fetch(`./lang/${l}.json?v=43`);
             if (!antwort.ok) continue;
             texte = await antwort.json();
             document.documentElement.lang = l;
@@ -414,7 +417,7 @@ async function karteSchreiben() {
                 nfcFehler(fehler, karteSchreiben, 'schreibFehler');
                 return;
             }
-            await new Promise((r) => setTimeout(r, 250));
+            await new Promise((r) => setTimeout(r, 400));
             if (nfcLauf !== lauf) return;
         }
     }
@@ -428,15 +431,21 @@ async function karteSchreiben() {
 async function kartePruefen() {
     const lauf = nfcStarten(LESE_ZEIT, () => {});
     const leser = new window.NDEFReader();
+    const beginn = Date.now();
     leser.onreading = (e) => {
         if (nfcLauf !== lauf) return;
         const fund = karteErkennen(e.message.records);
+        const passt = fund.hatVcard && fund.hatLink && gleicheKarte(fund.daten, eigene);
+        if (!passt && Date.now() - beginn < ALTE_VERBINDUNG) return;
         nfcBeenden();
-        if (fund.hatVcard && fund.hatLink && gleicheKarte(fund.daten, eigene)) {
+        if (passt) {
             brummen();
             blattZeigen({ titel: 'geprueft', text: t('geprueftText'), bild: bildZeichen('✓') });
         } else {
-            blattZeigen({ titel: 'falsch', text: t('falschText'), bild: bildZeichen('!'), knoepfe: [['nochmal', karteSchreiben]] });
+            blattZeigen({
+                titel: 'falsch', text: `${t('falschText')} (${karteBeschreiben(e.message.records)})`,
+                bild: bildZeichen('!'), knoepfe: [['nochmal', karteSchreiben]],
+            });
         }
     };
     try {
@@ -458,14 +467,23 @@ async function karteLesen() {
     const lauf = nfcStarten(LESE_ZEIT, keineKarte(karteLesen));
     blattZeigen({ titel: 'haltenTitel', text: t('haltenLesen'), bild: bildWellen(true), ende: 'abbrechen' });
     const leser = new window.NDEFReader();
+    const beginn = Date.now();
+    // Liegt die Karte schon an, zählt „leer“ nicht: erst wegnehmen und neu anhalten lassen.
+    const nochAlt = () => {
+        if (Date.now() - beginn >= ALTE_VERBINDUNG) return false;
+        $('blatt-text').textContent = t('neuAnhalten');
+        return true;
+    };
     leser.onreading = (e) => {
         if (nfcLauf !== lauf) return;
+        const fund = karteErkennen(e.message.records);
+        if (fund.art === 'leer' && nochAlt()) return;
         nfcBeenden();
         brummen();
-        fundZeigen(karteErkennen(e.message.records));
+        fundZeigen(fund);
     };
     leser.onreadingerror = () => {
-        if (nfcLauf === lauf) nfcFehler(null, karteLesen, 'leseFehler');
+        if (nfcLauf === lauf && !nochAlt()) nfcFehler(null, karteLesen, 'leseFehler');
     };
     try {
         await leser.scan({ signal: lauf.signal });
@@ -477,7 +495,11 @@ async function karteLesen() {
 function fundZeigen(fund) {
     const beschreiben = [['beschreiben', karteSchreiben]];
     if (fund.art === 'kontakt') {
-        if (!gleicheKarte(fund.daten, eigene)) { kontaktZeigen(fund.daten); return; }
+        if (!gleicheKarte(fund.daten, eigene)) {
+            if (vollerName(fund.daten) !== vollerName(eigene)) { kontaktZeigen(fund.daten); return; }
+            blattZeigen({ titel: 'karteEigen', text: t('karteEigenAnders'), bild: bildWellen(), knoepfe: beschreiben });
+            return;
+        }
         const aktuell = fund.hatVcard && fund.hatLink;
         blattZeigen({
             titel: 'karteEigen', text: t(aktuell ? 'karteEigenText' : 'karteEigenAlt'),

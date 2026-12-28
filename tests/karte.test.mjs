@@ -17,7 +17,7 @@ const enc = (t) => new TextEncoder().encode(t);
 const wieGelesen = (m) => m.records.map((r) => (typeof r.data === 'string' ? { ...r, data: enc(r.data) } : r));
 
 test('vCard und Link gehen verlustfrei hin und zurück', () => {
-    for (const d of [kurz, voll, { fn: 'Nur' }, { ln: 'Nachname' }, { fn: 'Anna Lena', ln: 'von der Heide 🦊' }]) {
+    for (const d of [kurz, voll, { fn: 'Nur' }, { ln: 'Nachname' }, { fn: 'A', org: 'Bau; Co;', country: 'x;', tel: '0201\\5' }, { fn: 'Anna Lena', ln: 'von der Heide 🦊' }]) {
         assert.deepEqual(vcardLesen(vcardErzeugen(d, NOTIZ)), bereinigen(d));
         assert.deepEqual(linkLesen(linkErzeugen(d)), bereinigen(d));
     }
